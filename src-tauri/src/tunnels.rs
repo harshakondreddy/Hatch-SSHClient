@@ -1,0 +1,25 @@
+//! Tunnels: local, remote and SOCKS. They listen on this Mac only.
+use crate::{Core, lock, ssh::{self, Conn}};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value as V, json};
+use std::sync::Arc;
+use tokio::{io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional}, net::{TcpListener, TcpStream}, task::JoinHandle};
+
+pub struct Running { pub host: String, task: Option<JoinHandle<()>>, remote: Option<(Arc<Conn>, u32)> }
+fn target(t: &str) -> Result<(String, u16)> { let (h, p) = t.rsplit_once(':').context("Write the target as name:port, such as web:80")?; Ok((if h.is_empty() { "localhost".into() } else { h.trim_matches(['[', ']']).into() }, p.parse().context("That port is not a number")?)) }
+async fn pipe(c: Arc<Conn>, mut s: TcpStream, h: String, p: u16) -> Result<()> { let ch = c.h.channel_open_direct_tcpip(h, p as u32, "127.0.0.1", 0).await?; copy_bidirectional(&mut ch.into_stream(), &mut s).await?; Ok(()) }
+async fn socks(c: Arc<Conn>, mut s: TcpStream) -> Result<()> {
+    if s.read_u8().await? != 5 { bail!("not SOCKS5") } let n = s.read_u8().await? as usize; let mut b = vec![0; n]; s.read_exact(&mut b).await?; s.write_all(&[5, 0]).await?;
+    let mut q = [0; 4]; s.read_exact(&mut q).await?; let h = match q[3] { 1 => { let mut a = [0; 4]; s.read_exact(&mut a).await?; std::net::Ipv4Addr::from(a).to_string() } 3 => { let n = s.read_u8().await? as usize; let mut a = vec![0; n]; s.read_exact(&mut a).await?; String::from_utf8(a)? } 4 => { let mut a = [0; 16]; s.read_exact(&mut a).await?; std::net::Ipv6Addr::from(a).to_string() } _ => bail!("bad address") }; let p = s.read_u16().await?;
+    if q[1] != 1 { s.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await?; return Ok(()) }
+    match c.h.channel_open_direct_tcpip(h, p as u32, "127.0.0.1", 0).await { Ok(ch) => { s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?; copy_bidirectional(&mut ch.into_stream(), &mut s).await?; } Err(_) => s.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await? } Ok(())
+}
+pub async fn set(core: &Arc<Core>, id: &str, on: bool) -> Result<V> {
+    let old = core.tunnels.lock().await.remove(id); if let Some(r) = old { if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } if !on { ssh::release(core, &r.host).await } } if !on { return Ok(V::Null) }
+    let row = lock(&core.store).rows("Tunnels").into_iter().find(|r| r["id"] == id).context("That tunnel is gone")?; let g = |k: &str| row.get(k).cloned().unwrap_or_default();
+    let host = core.host(&g("host"))?; let c = ssh::get(core, &host).await?; let port: u16 = g("local").rsplit(':').next().unwrap_or("").parse().context("The local port is not a number")?; let kind = g("kind");
+    let r = if kind == "Remote" { let (h, p) = target(&g("target"))?; let got = c.h.tcpip_forward("127.0.0.1", port as u32).await.map_err(|_| anyhow!("{} did not allow port {port}", host.name))?; let real = if port == 0 { got } else { port as u32 }; lock(&c.forwards).insert(real, (h, p)); Running { host: host.id, task: None, remote: Some((c, real)) } }
+    else { let l = TcpListener::bind(("127.0.0.1", port)).await.map_err(|_| anyhow!("Port {port} is already in use on this Mac"))?; let to = if kind == "SOCKS" { None } else { Some(target(&g("target"))?) };
+        let (core2, tid, h2) = (core.clone(), id.to_string(), host.clone()); let task = tokio::spawn(async move { let mut c = c; while let Ok((s, _)) = l.accept().await { let _ = s.set_nodelay(true); if c.h.is_closed() { match ssh::get(&core2, &h2).await { Ok(n) => c = n, Err(e) => { core2.event(json!({"ev":"tunnel","id":tid,"error":e.to_string()})); continue } } } let (c, to) = (c.clone(), to.clone()); tokio::spawn(async move { let _ = match to { Some((h, p)) => pipe(c, s, h, p).await, None => socks(c, s).await }; }); } }); Running { host: host.id, task: Some(task), remote: None } };
+    core.tunnels.lock().await.insert(id.into(), r); Ok(V::Null)
+}

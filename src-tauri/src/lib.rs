@@ -1,0 +1,76 @@
+//! The whole app behind one function: `Core::call`. The window and the test page both use it.
+mod files;
+mod hostkeys;
+mod merge;
+mod secrets;
+mod ssh;
+mod store;
+mod term;
+mod tunnels;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value as V, json};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}};
+use tokio::sync::oneshot;
+
+/// Sends to the interface. Pane number 0 carries events as JSON, other numbers carry terminal output.
+pub type Emit = Arc<dyn Fn(u32, &[u8]) + Send + Sync>;
+pub struct Core {
+    pub(crate) emit: Mutex<Emit>,
+    pub(crate) home: PathBuf,
+    pub(crate) store: Mutex<store::Store>,
+    pub(crate) panes: Mutex<HashMap<u32, term::Pane>>,
+    pub(crate) conns: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Arc<ssh::Conn>>>>>>,
+    pub(crate) tunnels: tokio::sync::Mutex<HashMap<String, tunnels::Running>>,
+    pub(crate) typed: Mutex<HashMap<String, String>>, // login passwords of this run, for a second connection
+    asks: Mutex<HashMap<u64, oneshot::Sender<V>>>,
+    next: AtomicU64,
+}
+pub(crate) fn nonce() -> String { use std::io::Read; let mut b = [0u8; 12]; std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("random numbers"); b.iter().map(|x| format!("{x:02x}")).collect() }
+pub(crate) fn s<'a>(a: &'a V, k: &str) -> &'a str { a[k].as_str().unwrap_or("") }
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+
+impl Core {
+    pub fn new(home: PathBuf, data: PathBuf, emit: Emit) -> Result<Arc<Core>> {
+        Ok(Arc::new(Core { emit: Mutex::new(emit), home, store: Mutex::new(store::Store::open(data.join("hosts.xlsx"))?), panes: Default::default(), conns: Default::default(), tunnels: Default::default(), typed: Default::default(), asks: Default::default(), next: AtomicU64::new(1) }))
+    }
+    pub fn set_emit(&self, e: Emit) { *lock(&self.emit) = e }
+    pub(crate) fn send(&self, pane: u32, b: &[u8]) { let e = lock(&self.emit).clone(); e(pane, b) }
+    pub(crate) fn event(&self, v: V) { self.send(0, v.to_string().as_bytes()) }
+    /// Shows a question in the window and waits. None means Cancel.
+    pub(crate) async fn ask(&self, mut v: V) -> Option<V> {
+        let n = self.next.fetch_add(1, Relaxed); let (tx, rx) = oneshot::channel(); lock(&self.asks).insert(n, tx);
+        v["ev"] = json!("ask"); v["n"] = json!(n); self.event(v); rx.await.ok().filter(|v| !v.is_null())
+    }
+    pub(crate) fn setting(&self, k: &str) -> String { lock(&self.store).rows("Settings").iter().find(|r| r["id"] == k).and_then(|r| r.get("value").cloned()).unwrap_or_default() }
+    pub(crate) fn host(&self, id: &str) -> Result<ssh::Host> { let r = lock(&self.store).rows("Hosts").into_iter().find(|r| r["id"] == id); r.map(|r| ssh::resolve(self, &r)).ok_or_else(|| anyhow!("That server is no longer in the list")) }
+    /// Number of open terminals, for the question before quitting.
+    pub fn live(&self) -> usize { lock(&self.panes).len() }
+
+    /// Typing must stay in order, so these three never wait.
+    pub fn fast(&self, cmd: &str, a: &V) {
+        let id = a["id"].as_u64().unwrap_or(0) as u32; let p = lock(&self.panes); let Some(p) = p.get(&id) else { return };
+        match cmd { "input" => p.input(s(a, "d").as_bytes().to_vec()), "size" => p.size(a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16), "ack" => p.ack(a["n"].as_u64().unwrap_or(0) as usize), _ => {} }
+    }
+    pub async fn call(self: &Arc<Self>, cmd: &str, a: V) -> Result<V> {
+        let id = a["id"].as_u64().unwrap_or(0) as u32;
+        match cmd {
+            "init" => { let r = lock(&self.store).refresh(); let mut v = lock(&self.store).json(); v["home"] = json!(self.home); v["me"] = json!(std::env::var("USER").unwrap_or_default()); v["file"] = json!(lock(&self.store).path); v["version"] = json!(env!("CARGO_PKG_VERSION")); v["keychain"] = json!(!cfg!(target_os = "macos") || cfg!(feature = "keychain")); if let Err(e) = r { v["trouble"] = json!(e.to_string()) } v["up"] = json!(self.tunnels.lock().await.keys().collect::<Vec<_>>()); Ok(v) }
+            "save" => { let (n, rows) = (s(&a, "sheet").to_string(), a["rows"].as_array().context("no rows")?.clone()); let mut st = lock(&self.store); st.put(&n, &rows)?; Ok(st.json()) }
+            "answer" => { if let Some(t) = lock(&self.asks).remove(&a["n"].as_u64().unwrap_or(0)) { let _ = t.send(a["value"].clone()); } Ok(V::Null) }
+            "forget" => { lock(&self.typed).remove(s(&a, "host")); for k in ["password", "sudo"] { secrets::delete(format!("{}:{k}", s(&a, "host"))).await } Ok(V::Null) }
+            "login" => ssh::keep_login(&a).await,
+            "lock" => { secrets::lock(); lock(&self.typed).clear(); Ok(V::Null) }
+            "import" => { let c = self.clone(); tokio::task::spawn_blocking(move || ssh::import(&c)).await? }
+            "open" if a["files"] == true => term::files(self, id, s(&a, "host")).await,
+            "open" => term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16).await,
+            "close" => { term::close(self, id).await; Ok(V::Null) }
+            "root" => term::root(self, id).await,
+            "cwd" => Ok(json!(lock(&self.panes).get(&id).and_then(|p| p.cwd()))),
+            "many" => ssh::many(self, &a).await,
+            "tunnel" => tunnels::set(self, s(&a, "tunnel"), a["on"].as_bool().unwrap_or(false)).await,
+            "ls" | "read" | "write" | "mkdir" | "rename" | "rm" | "chmod" | "upload" | "download" | "copy" => files::call(self, id, cmd, &a).await,
+            _ => bail!("unknown command {cmd}"),
+        }
+    }
+}

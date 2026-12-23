@@ -1,0 +1,8 @@
+target/
+dist/
+*.dmg
+build.log
+.DS_Store
+src-tauri/gen/
+__pycache__/
+lab.log

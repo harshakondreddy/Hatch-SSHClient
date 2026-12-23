@@ -1,0 +1,111 @@
+//! Everything except passwords is one spreadsheet: ~/Library/Application Support/SSHClient/hosts.xlsx.
+//! Edits made in Excel or Numbers are merged with edits made in the app.
+use crate::merge::{self, Row, Rows};
+use anyhow::{Context, Result};
+use calamine::{Data, Reader, Xlsx, open_workbook};
+use rust_xlsxwriter::{Format, Workbook};
+use serde_json::{Map, Value as V};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, time::SystemTime};
+
+pub const SHEETS: [(&str, &[&str]); 6] = [
+    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login"]),
+    ("Logins", &["id", "name", "user", "kind", "file", "pw", "phrase"]),
+    ("Snippets", &["id", "name", "command"]),
+    ("Words", &["id", "text", "color", "style", "capitals", "whole", "on"]),
+    ("Tunnels", &["id", "name", "host", "kind", "local", "target", "on"]),
+    ("Settings", &["id", "value"]),
+];
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Sheet { pub head: Vec<String>, pub rows: Rows, pub order: Vec<String> }
+pub type Book = BTreeMap<String, Sheet>;
+pub struct Store { pub path: PathBuf, book: Book, seen: Option<SystemTime> }
+
+fn text(d: &Data) -> String { match d { Data::Empty => String::new(), Data::Float(f) if f.fract() == 0.0 => format!("{}", *f as i64), Data::Bool(b) => if *b { "yes".into() } else { String::new() }, o => o.to_string() } }
+pub fn new_id() -> String { crate::nonce()[..10].into() }
+
+fn load(p: &Path) -> Result<Book> {
+    let mut w: Xlsx<_> = open_workbook(p).context("hosts.xlsx is not a readable spreadsheet")?;
+    let mut book = Book::new();
+    for n in w.sheet_names().to_vec() {
+        let r = w.worksheet_range(&n)?;
+        let mut it = r.rows().map(|r| r.iter().map(text).collect::<Vec<_>>());
+        let mut s = Sheet { head: it.next().unwrap_or_default(), ..Default::default() };
+        for cells in it.filter(|r| r.iter().any(|c| !c.is_empty())) {
+            let mut row: Row = s.head.iter().cloned().zip(cells).filter(|(h, v)| !h.is_empty() && !v.is_empty()).collect();
+            // A row typed by hand has no id yet. Two rows with the same id come from copy and paste.
+            let id = row.get("id").filter(|i| !i.is_empty() && !s.rows.contains_key(*i)).cloned().unwrap_or_else(new_id);
+            row.insert("id".into(), id.clone()); s.order.push(id.clone()); s.rows.insert(id, row);
+        }
+        book.insert(n, s);
+    }
+    Ok(book)
+}
+/// A full disk must not leave a half-written copy behind.
+fn save(p: &Path, book: &Book) -> Result<()> { write(p, book).inspect_err(|_| { let _ = fs::remove_file(p.with_extension("tmp.xlsx")); }) }
+fn write(p: &Path, book: &Book) -> Result<()> {
+    let tmp = p.with_extension("tmp.xlsx"); let mut w = Workbook::new(); let (bold, plain) = (Format::new().set_bold(), Format::new().set_num_format("@"));
+    let known = SHEETS.iter().map(|s| s.0.to_string()); let more: Vec<_> = book.keys().filter(|k| !SHEETS.iter().any(|s| s.0 == *k)).cloned().collect();
+    for n in known.chain(more) {
+        let Some(s) = book.get(&n) else { continue }; let ws = w.add_worksheet().set_name(&n)?;
+        for c in 0..s.head.len().max(16) { ws.set_column_format(c as u16, &plain)?; ws.set_column_width(c as u16, 16)?; }
+        for (c, h) in s.head.iter().enumerate() { ws.write_string_with_format(0, c as u16, h, &bold)?; }
+        for (r, id) in s.order.iter().filter(|i| s.rows.contains_key(*i)).enumerate() { for (c, h) in s.head.iter().enumerate() { if let Some(v) = s.rows[id].get(h).filter(|v| !v.is_empty()) { ws.write_string_with_format(r as u32 + 1, c as u16, v, &plain)?; } } }
+        ws.set_freeze_panes(1, 0)?;
+    }
+    w.save(&tmp)?; load(&tmp)?; fs::File::open(&tmp)?.sync_all()?;
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?; }
+    if p.exists() { fs::copy(p, p.with_extension("backup.xlsx"))?; }
+    fs::rename(tmp, p)?; Ok(())
+}
+fn stamp(p: &Path) -> Option<SystemTime> { fs::metadata(p).ok()?.modified().ok() }
+
+impl Store {
+    pub fn open(path: PathBuf) -> Result<Store> {
+        if let Some(d) = path.parent() { fs::create_dir_all(d)?; }
+        let mut s = Store { path, book: Book::new(), seen: None };
+        s.refresh().or_else(|e| { // a damaged file is kept beside the backup we go back to
+            let b = s.path.with_extension("backup.xlsx"); if !b.exists() { return Err(e) }
+            fs::rename(&s.path, s.path.with_extension("damaged.xlsx"))?; fs::copy(&b, &s.path)?; s.refresh()
+        })?;
+        Ok(s)
+    }
+    /// Reads the file again when someone else changed it. True when something is new.
+    pub fn refresh(&mut self) -> Result<bool> {
+        let now = stamp(&self.path); if now.is_some() && now == self.seen { return Ok(false) }
+        let mut b = if self.path.exists() { load(&self.path)? } else { Book::new() };
+        for (n, cols) in SHEETS { let s = b.entry(n.into()).or_default(); for c in cols { if !s.head.iter().any(|h| h == c) { s.head.push(c.to_string()) } } }
+        let new = b != self.book; self.book = b; self.seen = now; Ok(new)
+    }
+    pub fn rows(&self, n: &str) -> Vec<Row> { self.book.get(n).map(|s| s.order.iter().filter_map(|i| s.rows.get(i).cloned()).collect()).unwrap_or_default() }
+    pub fn json(&self) -> V { V::Object(SHEETS.iter().map(|(n, _)| (n.to_string(), V::Array(self.rows(n).into_iter().map(|r| V::Object(r.into_iter().map(|(k, v)| (k, V::String(v))).collect::<Map<_, _>>())).collect()))).collect()) }
+    /// Replaces one sheet with what the app shows, keeping edits made in the file meanwhile.
+    pub fn put(&mut self, n: &str, rows: &[V]) -> Result<()> {
+        let base = self.book.get(n).cloned().unwrap_or_default(); let mut mine = Rows::new(); let mut order = vec![];
+        for r in rows { let mut row: Row = r.as_object().context("bad row")?.iter().map(|(k, v)| (k.clone(), match v { V::String(s) => s.clone(), V::Bool(true) => "yes".into(), V::Bool(false) | V::Null => String::new(), o => o.to_string() })).collect();
+            let id = row.get("id").filter(|i| !i.is_empty()).cloned().unwrap_or_else(new_id); row.insert("id".into(), id.clone());
+            if let Some(old) = base.rows.get(&id) { for (k, v) in old { row.entry(k.clone()).or_insert_with(|| v.clone()); } }
+            row.retain(|_, v| !v.is_empty()); order.push(id.clone()); mine.insert(id, row); }
+        self.refresh()?; let s = self.book.get_mut(n).context("unknown sheet")?;
+        let (mut all, _) = merge::merge(&base.rows, &mine, &s.rows);
+        for i in &s.order { if !order.contains(i) { order.push(i.clone()) } }
+        for i in all.keys() { if !order.contains(i) { order.push(i.clone()) } }
+        for r in all.values_mut() { r.retain(|_, v| !v.is_empty()); }
+        order.retain(|i| all.contains_key(i)); s.rows = all; s.order = order;
+        save(&self.path, &self.book)?; self.seen = stamp(&self.path); Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*; use serde_json::json;
+    #[test] fn merges_hand_edits_and_recovers() {
+        let d = std::env::temp_dir().join(new_id()); let p = d.join("hosts.xlsx"); let mut s = Store::open(p.clone()).unwrap();
+        s.put("Hosts", &[json!({"id":"a","name":"lab","port":"02222","root":true}), json!({"id":"b","name":"=1+1"})]).unwrap();
+        let mut o = Store::open(p.clone()).unwrap(); assert_eq!(o.rows("Hosts")[0]["port"], "02222"); assert_eq!(o.rows("Hosts")[1]["name"], "=1+1");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        o.put("Hosts", &[json!({"id":"a","name":"lab","notes":"by hand"}), json!({"id":"b"}), json!({"name":"third"})]).unwrap();
+        s.put("Hosts", &[json!({"id":"a","name":"renamed"})]).unwrap();
+        let r = s.rows("Hosts"); assert_eq!((r[0]["name"].as_str(), r[0]["notes"].as_str()), ("renamed", "by hand")); assert_eq!(r.len(), 2); assert_eq!(r[1]["name"], "third");
+        fs::write(&p, b"broken").unwrap(); assert!(Store::open(p).unwrap().rows("Hosts").len() >= 2);
+    }
+}

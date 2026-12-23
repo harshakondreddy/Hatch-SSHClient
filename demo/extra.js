@@ -1,0 +1,7 @@
+// Demo only: opening scene, and the phone layout.
+import "./app.js";
+const $ = i => document.getElementById(i), phone = matchMedia('(max-width:759px)'), vv = window.visualViewport;
+const size = () => { if (vv && phone.matches) { document.documentElement.style.setProperty('--vh', vv.height + 'px'); scrollTo(0, 0) } else document.documentElement.style.removeProperty('--vh') }; vv?.addEventListener('resize', size); size();
+let sticky = false; const K = [['Esc', '\x1b'], ['Tab', '\t'], ['Ctrl'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['^C', '\x03'], ['/', '/'], ['|', '|'], ['-', '-'], [':', ':']], keys = document.createElement('div'); keys.id = 'keys'; document.querySelector('main').append(keys); const draw = () => keys.innerHTML = K.map(([t], i) => `<button data-i="${i}" style="${t === 'Ctrl' && sticky ? 'background:#2470D6;color:#fff' : ''}">${t}</button>`).join(''); draw(); keys.onpointerdown = e => e.preventDefault(); keys.onclick = e => { const k = K[e.target.dataset.i], p = window.ui.active; if (!k || !p) return; if (!k[1]) { sticky = !sticky; return draw() } p.send(k[1]) }; addEventListener('keydown', () => {}, true);
+document.addEventListener('beforeinput', e => { if (sticky && e.data?.length === 1 && e.target.matches('.xterm-helper-textarea')) { e.preventDefault(); sticky = false; draw(); window.ui.active.send(String.fromCharCode(e.data.toUpperCase().charCodeAt(0) & 31)) } }, true);
+window.ui.connect('k8s-master-1', {run: 'kubectl get pods'});

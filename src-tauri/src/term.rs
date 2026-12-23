@@ -1,0 +1,97 @@
+//! Terminals: on a server or on this Mac, with the same flow control for both.
+use crate::{Core, lock, nonce, ssh::{self, Conn, quote}};
+use anyhow::{Result, anyhow, bail};
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use russh::ChannelMsg;
+use serde_json::{Value as V, json};
+use std::{collections::VecDeque, io::{Read, Write}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU8, Ordering::Relaxed}}, time::Duration};
+use tokio::sync::{Semaphore, mpsc};
+
+const WINDOW: usize = 1 << 20; // bytes the window may still have to draw before we pause the server
+/// Startup commands still to run, one per prompt.
+type Todo = Arc<Mutex<VecDeque<Step>>>; #[derive(Clone, PartialEq)] enum Step { Line(String), Root, IfRoot }
+fn lines(t: &str) -> impl Iterator<Item = Step> { t.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| Step::Line(l.into())) }
+enum Cmd { Input(Vec<u8>), Size(u16, u16), Close }
+pub struct Pane { pub host: String, tx: mpsc::UnboundedSender<Cmd>, credit: Arc<Semaphore>, pub conn: Option<Arc<Conn>>, files: bool, gone: Arc<tokio::sync::Notify>, todo: Todo, pid: Option<u32>, armed: Arc<AtomicU8>, echo: Arc<AtomicBool>, bash: bool }
+impl Pane {
+    pub fn input(&self, b: Vec<u8>) { let _ = self.tx.send(Cmd::Input(b)); }
+    pub fn size(&self, c: u16, r: u16) { if c > 1 && r > 1 { let _ = self.tx.send(Cmd::Size(c, r)); } }
+    pub fn ack(&self, n: usize) { self.credit.add_permits(n.min(WINDOW)) }
+    pub fn cwd(&self) -> Option<String> { cwd(self.pid?) }
+}
+#[cfg(target_os = "macos")]
+fn cwd(pid: u32) -> Option<String> { unsafe {
+    let mut i: libc::proc_vnodepathinfo = std::mem::zeroed(); let n = std::mem::size_of_val(&i) as i32;
+    if libc::proc_pidinfo(pid as i32, libc::PROC_PIDVNODEPATHINFO, 0, &mut i as *mut _ as *mut _, n) != n { return None }
+    Some(std::ffi::CStr::from_ptr(i.pvi_cdir.vip_path.as_ptr() as *const _).to_string_lossy().into_owned()) } }
+#[cfg(not(target_os = "macos"))]
+fn cwd(pid: u32) -> Option<String> { Some(std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.to_string_lossy().into_owned()) }
+
+async fn flush(core: &Core, id: u32, credit: &Semaphore, b: &mut Vec<u8>) { if b.is_empty() { return } if let Ok(p) = credit.acquire_many(b.len().min(WINDOW) as u32).await { p.forget() } core.send(id, b); b.clear() }
+fn ended(core: &Core, id: u32, code: Option<u32>, lost: bool) { core.event(json!({"ev":"ended","id":id,"code":code,"lost":lost})) }
+
+/// What bash runs at login: report the folder and user before every prompt, and know how to become root.
+fn hello(ask: &str) -> String {
+    let hook = r#"printf "\033]7;file://%s@h%s\007" "$EUID" "$PWD""#;
+    format!("export PROMPT_COMMAND={}; export SC_ASK={}; become_root() {{ [ $EUID = 0 ] && return; sudo -p \"$SC_ASK\" su --session-command \"export PROMPT_COMMAND=$(printf %q \"$PROMPT_COMMAND\"); exec bash\"; }}; export -f become_root; export HISTIGNORE=\"${{HISTIGNORE:+$HISTIGNORE:}} become_root\"; [ -e ~/.hushlogin ] || cat /run/motd.dynamic /etc/motd 2>/dev/null; exec -l bash", quote(hook), quote(ask))
+}
+
+/// A session for files only: no terminal, the same shared connection.
+pub async fn files(core: &Arc<Core>, id: u32, host: &str) -> Result<V> {
+    if id == 0 || lock(&core.panes).contains_key(&id) { bail!("That session is already open") }
+    let conn = if host == "local" { None } else { Some(ssh::get(core, &core.host(host)?).await?) }; let (tx, _) = mpsc::unbounded_channel();
+    lock(&core.panes).insert(id, Pane { host: host.into(), tx, credit: Arc::new(Semaphore::new(0)), conn, files: true, gone: Default::default(), todo: Default::default(), pid: None, armed: Default::default(), echo: Default::default(), bash: false }); Ok(json!({}))
+}
+/// The connection is gone: tell the file sessions that used it. Terminals notice by themselves.
+pub fn lost(core: &Core, host: &str) { let mut p = lock(&core.panes); let gone: Vec<u32> = p.iter().filter(|(_, p)| p.files && p.host == host && p.conn.as_ref().is_some_and(|c| c.h.is_closed())).map(|(i, _)| *i).collect(); for i in &gone { p.remove(i); } drop(p); for i in gone { ended(core, i, None, true) } }
+
+pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16) -> Result<V> {
+    if id == 0 || lock(&core.panes).contains_key(&id) { bail!("That terminal is already open") }
+    if host == "local" { return local(core, id, cols, rows) }
+    let h = core.host(host)?; let conn = ssh::get(core, &h).await?;
+    let (conn, ch) = match conn.h.channel_open_session().await { Ok(ch) => (conn, ch), Err(_) => { let c = ssh::another(core, &h).await?; let ch = c.h.channel_open_session().await.map_err(|e| anyhow!("{} does not allow another terminal: {e}", h.name))?; (c, ch) } };
+    ch.request_pty(true, "xterm-256color", cols as u32, rows as u32, 0, 0, &[]).await?;
+    let ask = format!("\x1b]777;{}\x07Password for root: ", nonce()); // the number is invisible, only we know it
+    if conn.bash { ch.exec(true, hello(&ask)).await? } else { ch.request_shell(true).await? }
+    let (mut rd, wr) = ch.split(); let (tx, mut rx) = mpsc::unbounded_channel(); let credit = Arc::new(Semaphore::new(WINDOW)); let armed = Arc::new(AtomicU8::new(0)); let echo = Arc::new(AtomicBool::new(false));
+    let start = core.setting("start"); let mut plan: VecDeque<Step> = lines(&start).collect(); if h.root { plan.push_back(Step::Root); plan.push_back(Step::IfRoot); plan.extend(lines(&start)) } plan.extend(lines(&h.after)); let todo: Todo = Arc::new(Mutex::new(if conn.bash { plan.clone() } else { Default::default() }));
+    let gone: Arc<tokio::sync::Notify> = Default::default();
+    let pane = Pane { host: host.into(), tx: tx.clone(), credit: credit.clone(), conn: Some(conn.clone()), files: false, gone: gone.clone(), todo: todo.clone(), pid: None, armed: armed.clone(), echo: echo.clone(), bash: conn.bash }; lock(&core.panes).insert(id, pane);
+    tokio::spawn(async move { while let Some(c) = rx.recv().await { if match c { Cmd::Input(b) => wr.data_bytes(b).await, Cmd::Size(c, r) => wr.window_change(c as u32, r as u32, 0, 0).await, Cmd::Close => { let _ = wr.close().await; break } }.is_err() { break } } });
+    let (core2, bash) = (core.clone(), conn.bash); let c2 = conn.clone();
+    tokio::spawn(async move { let (mut b, mut tail, mut code): (Vec<u8>, Vec<u8>, _) = (vec![], vec![], None); let ask = ask.into_bytes(); let mut seen: Vec<u8> = vec![];
+        loop {
+            let m = if b.is_empty() { tokio::select! { m = rd.wait() => m, _ = gone.notified() => return } } else { // a closed terminal must let go of the connection
+                match tokio::time::timeout(Duration::from_millis(5), rd.wait()).await { Ok(m) => m, Err(_) => { flush(&core2, id, &credit, &mut b).await; continue } } };
+            match m {
+                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => { b.extend_from_slice(&data); if echo.load(Relaxed) && let Some(i) = b.windows(12).position(|w| w == b" become_root") { b.splice(i..i + 12, b"sudo su".iter().copied()); echo.store(false, Relaxed) } // show what was meant, not our helper's name
+                    // Every prompt carries the user number. The next startup command goes out only then.
+                    if lock(&todo).is_empty() { seen.clear() } else { seen.extend_from_slice(&data); while let Some(i) = seen.windows(11).position(|w| w == b"\x1b]7;file://") { let Some(j) = seen[i + 11..].iter().position(|c| *c == b'@') else { break }; let is_root = &seen[i + 11..i + 11 + j] == b"0"; seen.drain(..i + 12 + j);
+                        let mut next = lock(&todo).pop_front(); if next == Some(Step::IfRoot) { if is_root { next = lock(&todo).pop_front() } else { lock(&todo).clear(); next = None } }
+                        match next { Some(Step::Line(l)) => { let tx = tx.clone(); tokio::spawn(async move { tokio::time::sleep(Duration::from_millis(40)).await; let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); }); } Some(Step::Root) => { if is_root { continue } let c = core2.clone(); tokio::spawn(async move { let _ = become_root(&c, id, false); }); } _ => {} } } let cut = seen.len().saturating_sub(40); seen.drain(..cut); }
+                    // The password goes only to our own prompt, only after we asked for root, three tries at most.
+                    let n = armed.load(Relaxed); if n > 0 { tail.extend_from_slice(&data); let cut = tail.len().saturating_sub(400); tail.drain(..cut); if tail.ends_with(&ask) { tail.clear(); armed.store(if n > 3 { 0 } else { n + 1 }, Relaxed); let (c, k, tx, armed) = (core2.clone(), c2.clone(), tx.clone(), armed.clone()); tokio::spawn(async move { match k.sudo_password(&c, n > 1).await { Some(p) => { let _ = tx.send(Cmd::Input(format!("{p}\n").into_bytes())); } None => { armed.store(0, Relaxed); let _ = tx.send(Cmd::Input(vec![3])); } } }); } else if tail.windows(12).any(|w| w == b"\x1b]7;file://0") { armed.store(0, Relaxed); tail.clear() } }
+                    if b.len() > 128 << 10 { flush(&core2, id, &credit, &mut b).await } }
+                Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
+                Some(ChannelMsg::ExitSignal { .. }) => code = Some(255), None => break, _ => {} } }
+        flush(&core2, id, &credit, &mut b).await; let h = lock(&core2.panes).remove(&id).map(|p| p.host); ended(&core2, id, code, code.is_none()); drop(c2); if let Some(h) = h { ssh::release(&core2, &h).await } });
+    // Without bash there are no prompts to wait for, so the commands go out at once.
+    if !bash { for x in plan { match x { Step::Line(l) => core.fast("input", &json!({"id":id,"d":format!("{l}\r")})), Step::Root => { core.fast("input", &json!({"id":id,"d":"sudo su\r"})); break } Step::IfRoot => {} } } }
+    Ok(json!({"follow":conn.bash,"user":h.user}))
+}
+/// Becomes root in an open terminal, then runs the commands set for every server.
+pub async fn root(core: &Arc<Core>, id: u32) -> Result<V> { become_root(core, id, true)?; Ok(V::Null) }
+/// Clears a half-typed line first.
+fn become_root(core: &Core, id: u32, start: bool) -> Result<()> { let set = core.setting("start"); let p = lock(&core.panes); let p = p.get(&id).ok_or(anyhow!("That terminal is closed"))?; if start && p.bash { let mut t = lock(&p.todo); t.clear(); t.push_back(Step::IfRoot); t.extend(lines(&set)) } if p.bash { p.armed.store(1, Relaxed); p.echo.store(true, Relaxed); p.input(b"\x15 become_root\r".to_vec()) } else { p.input(b"\x15sudo su\r".to_vec()) } Ok(()) }
+pub async fn close(core: &Core, id: u32) { let p = lock(&core.panes).remove(&id); if let Some(p) = p { let _ = p.tx.send(Cmd::Close); p.gone.notify_one(); p.credit.close(); let h = p.host.clone(); drop(p); ssh::release(core, &h).await } }
+
+fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16) -> Result<V> {
+    let size = |c, r| PtySize { cols: c, rows: r, pixel_width: 0, pixel_height: 0 }; let pty = native_pty_system().openpty(size(cols, rows))?;
+    let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()); let mut c = CommandBuilder::new(&sh); c.arg("-l"); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.env("BASH_SILENCE_DEPRECATION_WARNING", "1"); if std::env::var("LANG").is_err() { c.env("LANG", "en_US.UTF-8") } c.cwd(&core.home);
+    let mut kid = pty.slave.spawn_command(c)?; drop(pty.slave); let pid = kid.process_id(); let mut rd = pty.master.try_clone_reader()?; let mut wr = pty.master.take_writer()?; let master = Mutex::new(pty.master); let mut killer = kid.clone_killer();
+    let (tx, mut rx) = mpsc::unbounded_channel(); let first = tx.clone(); let start = core.setting("startMac"); let credit = Arc::new(Semaphore::new(WINDOW)); lock(&core.panes).insert(id, Pane { host: "local".into(), tx, credit: credit.clone(), conn: None, files: false, gone: Default::default(), todo: Default::default(), pid, armed: Default::default(), echo: Default::default(), bash: false });
+    std::thread::spawn(move || { while let Some(c) = rx.blocking_recv() { match c { Cmd::Input(b) => { if wr.write_all(&b).and_then(|_| wr.flush()).is_err() { break } } Cmd::Size(c, r) => { let _ = lock(&master).resize(size(c, r)); } Cmd::Close => { let _ = killer.kill(); break } } } });
+    let (core, rt) = (core.clone(), tokio::runtime::Handle::current());
+    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); while let Ok(n) = rd.read(&mut b) { if n == 0 { break } if let Some((tx, t)) = todo.take() { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } if let Ok(p) = rt.block_on(credit.acquire_many(n as u32)) { p.forget() } core.send(id, &b[..n]) } let code = kid.wait().ok().map(|s| s.exit_code()); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
+    Ok(json!({"follow":true,"user":std::env::var("USER").unwrap_or_default()}))
+}

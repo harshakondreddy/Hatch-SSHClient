@@ -1,0 +1,18 @@
+# Pushing a tag such as v0.2.0 builds the installer and publishes it under Releases.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match the version in Cargo.toml
+        run: test "v$(awk -F'"' '/^version/{print $2; exit}' src-tauri/Cargo.toml)" = "$GITHUB_REF_NAME"
+      - run: bash build.sh
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "Hatch $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}

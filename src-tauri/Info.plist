@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSLocalNetworkUsageDescription</key><string>Connects to the SSH servers in your list.</string>
+<key>NSFaceIDUsageDescription</key><string>Unlocks your saved passwords.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Saves the files you download from servers.</string>
+</dict></plist>

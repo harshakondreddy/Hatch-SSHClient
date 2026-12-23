@@ -1,0 +1,248 @@
+//! Connections: server identity, login, jump hosts, and one shared connection per server.
+use crate::{Core, hostkeys::{self, Verdict}, lock, merge::Row, nonce, s, secrets};
+use anyhow::{Context, Result, anyhow, bail};
+use russh::{client::{self, AuthResult, KeyboardInteractiveAuthResponse as Kbd}, keys::{agent::client::AgentClient, *}, *};
+use russh_sftp::client::SftpSession;
+use serde_json::{Value as V, json};
+use std::{collections::HashMap, mem::ManuallyDrop, path::PathBuf, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
+use tokio::net::TcpStream;
+
+#[derive(Clone, Debug)] pub struct Host { pub id: String, pub name: String, pub addr: String, pub port: u16, pub user: String, pub key: String, pub jump: String, pub root: bool, pub after: String, pub proxy: String, pub login: String, pub pasted: bool }
+impl From<&Row> for Host { fn from(r: &Row) -> Host { let g = |k: &str| r.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
+    Host { id: g("id"), name: g("name"), addr: if g("address").is_empty() { g("name") } else { g("address") }, port: g("port").parse().unwrap_or(22), user: if g("user").is_empty() { std::env::var("USER").unwrap_or("root".into()) } else { g("user") }, key: g("key"), jump: g("jump"), root: !g("root").is_empty(), after: g("after"), proxy: g("proxy"), login: String::new(), pasted: false } } }
+/// A row from the list, with the login and jump host that apply to it: its own, or the ones set for every server.
+pub fn resolve(core: &Core, r: &Row) -> Host {
+    let mut h = Host::from(r); let own = r.get("login").map(|x| x.trim()).unwrap_or("").to_string(); let typed = r.get("user").is_some_and(|u| !u.trim().is_empty());
+    let id = match own.as_str() { "ask" => String::new(), "" => core.setting("login"), x => x.into() }; let logins = lock(&core.store).rows("Logins");
+    if !id.is_empty() && let Some(l) = logins.iter().find(|l| l["id"] == id) { let g = |k: &str| l.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
+        if !own.is_empty() || !typed || h.user == g("user") { if !g("user").is_empty() { h.user = g("user") } h.login = id; match g("kind").as_str() { "file" => h.key = g("file"), "text" => { h.pasted = true; h.key.clear() } _ => {} } } }
+    if h.jump == "direct" { h.jump.clear() } else if h.jump.is_empty() { let d = core.setting("jump"); let hosts = lock(&core.store).rows("Hosts"); let (mut n, mut own) = (d.clone(), false);
+        for _ in 0..6 { if n.is_empty() || n == "direct" { break } if n == h.name { own = true; break } n = hosts.iter().find(|r| r.get("name") == Some(&n)).and_then(|r| r.get("jump").cloned()).unwrap_or_default() } if !own { h.jump = d } }
+    h
+}
+/// Saves or removes the secrets of a login. Only Keychain ever holds them.
+pub async fn keep_login(a: &V) -> Result<V> {
+    let id = s(a, "id"); if id.is_empty() { bail!("no login") } let slot = |k: &str| format!("login:{id}:{k}");
+    if a["drop"] == true { for k in ["password", "key", "phrase"] { secrets::delete(slot(k)).await } return Ok(V::Null) }
+    let (key, phrase) = (s(a, "key").trim(), s(a, "phrase")); if !key.is_empty() { let t = format!("{key}\n"); match decode_secret_key(&t, Some(phrase).filter(|p| !p.is_empty())) { Ok(_) => {} Err(keys::Error::KeyIsEncrypted) if phrase.is_empty() => {} Err(_) if key.contains("ENCRYPTED") && phrase.is_empty() => {} Err(e) if !phrase.is_empty() => bail!("The passphrase does not open this key: {e}"), Err(e) => bail!("This key cannot be used: {e}") } secrets::set(slot("key"), t).await? }
+    if !phrase.is_empty() { secrets::set(slot("phrase"), phrase.into()).await? } if !s(a, "password").is_empty() { secrets::set(slot("password"), s(a, "password").into()).await? } Ok(V::Null)
+}
+
+pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
+pub struct Conn { pub h: ManuallyDrop<client::Handle<Handler>>, pub host: Host, pub sudo: Mutex<Option<String>>, pub sftp: tokio::sync::Mutex<[Option<Arc<SftpSession>>; 2]>, pub forwards: Forwards, pub bash: bool, _via: Option<Arc<Conn>> }
+/// When nobody uses a connection anymore, it says goodbye to the server.
+impl Drop for Conn { fn drop(&mut self) { let h = unsafe { ManuallyDrop::take(&mut self.h) }; if let Ok(rt) = tokio::runtime::Handle::try_current() { rt.spawn(async move { let _ = h.disconnect(Disconnect::ByApplication, "", "").await; }); } } }
+pub struct Handler { core: Weak<Core>, host: Host, forwards: Forwards, why: Arc<Mutex<Option<String>>> }
+
+fn known_path(c: &Core) -> PathBuf { c.home.join(".ssh/known_hosts") }
+fn save_known(c: &Core, h: &Host, k: &PublicKey, replace: bool) -> Result<()> {
+    let p = known_path(c); let d = p.parent().unwrap(); if !d.exists() { std::fs::create_dir_all(d)?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?; } }
+    let mut t = std::fs::read_to_string(&p).unwrap_or_default();
+    if replace { std::fs::write(p.with_extension("old"), &t)?; let mut bad = vec![]; loop { let left = t.lines().enumerate().map(|(i, l)| if bad.contains(&(i + 1)) { "" } else { l }).collect::<Vec<_>>().join("\n"); match hostkeys::check(&left, &h.addr, h.port, k) { Verdict::Changed { line } => bad.push(line), _ => break } }
+        t = t.lines().enumerate().filter(|(i, _)| !bad.contains(&(i + 1))).map(|(_, l)| format!("{l}\n")).collect() }
+    if !t.is_empty() && !t.ends_with('\n') { t.push('\n') }
+    let key = k.to_openssh()?; t += &format!("{} {}\n", hostkeys::name(&h.addr, h.port), key.split_whitespace().take(2).collect::<Vec<_>>().join(" "));
+    let tmp = p.with_extension("sshclient-tmp"); std::fs::write(&tmp, t)?; std::fs::rename(tmp, p)?; Ok(())
+}
+impl client::Handler for Handler {
+    type Error = anyhow::Error;
+    async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool> {
+        let core = self.core.upgrade().context("closing")?; let k = k.public_key(); let text = std::fs::read_to_string(known_path(&core)).unwrap_or_default();
+        let v = hostkeys::check(&text, &self.host.addr, self.host.port, &k); let q = json!({"kind":"trust","host":self.host.name,"address":format!("{}, port {}", self.host.addr, self.host.port),"type":k.algorithm().to_string(),"print":k.fingerprint(HashAlg::Sha256).to_string()});
+        let (ask, replace) = match v { Verdict::Known => return Ok(true), Verdict::Revoked { .. } => { *lock(&self.why) = Some("This server's key is marked as revoked in known_hosts".into()); return Ok(false) }
+            Verdict::Unknown | Verdict::OtherType { .. } => (q, false),
+            Verdict::Changed { line } => { let mut q = q; q["kind"] = json!("changed"); q["line"] = json!(line); q["old"] = json!(hostkeys::saved(&text, line).map(|k| k.fingerprint(HashAlg::Sha256).to_string())); (q, true) } };
+        if core.ask(ask).await.is_none() { *lock(&self.why) = Some(if replace { "Not connected: the server's identity changed" } else { "Cancelled" }.into()); return Ok(false) }
+        save_known(&core, &self.host, &k, replace).context("Could not save to known_hosts")?; Ok(true)
+    }
+    // Remote tunnels: only ports this app asked for are accepted.
+    async fn server_channel_open_forwarded_tcpip(&mut self, ch: Channel<client::Msg>, _: &str, port: u32, _: &str, _: u32, reply: client::ChannelOpenHandle, _: &mut client::Session) -> Result<()> {
+        let Some((h, p)) = lock(&self.forwards).get(&port).cloned() else { return Ok(()) }; reply.accept().await;
+        tokio::spawn(async move { if let Ok(mut s) = TcpStream::connect((h.as_str(), p)).await { let _ = tokio::io::copy_bidirectional(&mut ch.into_stream(), &mut s).await; } }); Ok(())
+    }
+}
+
+fn plain(e: anyhow::Error, h: &Host) -> anyhow::Error { let t = format!("{e:#}"); let l = t.to_lowercase();
+    if l.contains("refused") && l.contains("connection") { anyhow!("{} refused the connection on port {}", h.addr, h.port) } else if l.contains("lookup") || l.contains("nodename") || l.contains("name or service") || l.contains("no address") { anyhow!("Cannot find a server called {}", h.addr) } else if l.contains("no route") || l.contains("unreachable") { anyhow!("Cannot reach {}. Check your network or VPN", h.addr) } else if l.contains("no common") { anyhow!("{} only offers old encryption this app does not use. {t}", h.name) } else { e } }
+
+/// The shared connection to a server. Opens it when there is none.
+pub async fn get(core: &Arc<Core>, host: &Host) -> Result<Arc<Conn>> {
+    let slot = core.conns.lock().await.entry(host.id.clone()).or_default().clone(); let mut slot = slot.lock().await;
+    if let Some(c) = &*slot && !c.h.is_closed() { return Ok(c.clone()) }
+    let c = Box::pin(connect(core, host, 0)).await?; *slot = Some(c.clone()); watch(core.clone(), Arc::downgrade(&c)); Ok(c)
+}
+/// Closes the connection when no terminal, file session or tunnel uses it, then the jump hosts nobody goes through anymore.
+pub async fn release(core: &Core, id: &str) {
+    let mut used: std::collections::HashSet<String> = { let p = lock(&core.panes); p.values().map(|p| p.host.clone()).collect() }; used.extend(core.tunnels.lock().await.values().map(|t| t.host.clone()));
+    if !used.contains(id) { let slot = core.conns.lock().await.get(id).cloned(); if let Some(s) = slot && let Ok(mut s) = s.try_lock() && s.as_ref().is_some_and(|c| !carries(core, c)) && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; } }
+    for _ in 0..6 { let all: Vec<_> = core.conns.lock().await.iter().filter(|(i, _)| !used.contains(*i)).map(|(_, s)| s.clone()).collect(); let mut idle = 0;
+        for s in all { if let Ok(mut s) = s.try_lock() && let Some(c) = &*s { idle += 1; if !carries(core, c) && Arc::strong_count(c) == 1 && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; idle -= 1 } } }
+        if idle == 0 { return } tokio::time::sleep(Duration::from_millis(150)).await }
+}
+/// Does another open connection go through this one?
+fn carries(core: &Core, c: &Arc<Conn>) -> bool { fn through(mut x: Option<&Arc<Conn>>, c: &Arc<Conn>) -> bool { while let Some(k) = x { if Arc::ptr_eq(k, c) { return true } x = k._via.as_ref() } false }
+    if lock(&core.panes).values().any(|p| p.conn.as_ref().is_some_and(|k| through(k._via.as_ref(), c))) { return true }
+    core.conns.try_lock().is_ok_and(|m| m.values().any(|s| s.try_lock().is_ok_and(|s| s.as_ref().is_some_and(|k| through(k._via.as_ref(), c))))) }
+/// A second connection, for servers that allow only 10 sessions on one. New terminals use it from now on.
+pub async fn another(core: &Arc<Core>, host: &Host) -> Result<Arc<Conn>> {
+    let slot = core.conns.lock().await.entry(host.id.clone()).or_default().clone(); let mut slot = slot.lock().await;
+    let c = Box::pin(connect(core, host, 0)).await?; *slot = Some(c.clone()); watch(core.clone(), Arc::downgrade(&c)); Ok(c)
+}
+/// Opens the line to a server, through a proxy when one is set: socks5://name:port or http://name:port.
+async fn dial(host: &Host) -> Result<TcpStream> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if host.proxy.is_empty() { return Ok(TcpStream::connect((host.addr.as_str(), host.port)).await?) }
+    let (kind, at) = host.proxy.split_once("://").unwrap_or(("socks5", &host.proxy)); let at = at.trim_end_matches('/'); let mut t = TcpStream::connect(at).await.map_err(|_| anyhow!("Cannot reach the proxy {at}"))?;
+    match kind {
+        "socks5" | "socks" => { t.write_all(&[5, 1, 0]).await?; let mut b = [0; 2]; t.read_exact(&mut b).await?; if b != [5, 0] { bail!("The proxy {at} wants a login, which this app does not support") }
+            let mut q = vec![5, 1, 0, 3, host.addr.len() as u8]; q.extend(host.addr.bytes()); q.extend(host.port.to_be_bytes()); t.write_all(&q).await?; let mut r = [0; 4]; t.read_exact(&mut r).await?; if r[1] != 0 { bail!("The proxy {at} could not reach {}", host.addr) }
+            let n = match r[3] { 1 => 4, 4 => 16, _ => t.read_u8().await? as usize } + 2; let mut skip = vec![0; n]; t.read_exact(&mut skip).await?; }
+        "http" => { t.write_all(format!("CONNECT {0}:{1} HTTP/1.1\r\nHost: {0}:{1}\r\n\r\n", host.addr, host.port).as_bytes()).await?; let mut h = vec![]; while !h.ends_with(b"\r\n\r\n") { if h.len() > 8192 { bail!("The proxy {at} gave a strange answer") } h.push(t.read_u8().await?) }
+            let first = String::from_utf8_lossy(&h).lines().next().unwrap_or("").to_string(); if first.split(' ').nth(1) != Some("200") { bail!("The proxy {at} refused: {first}") } }
+        _ => bail!("Write the proxy as socks5://name:port or http://name:port") }
+    Ok(t)
+}
+fn jump(core: &Core, t: &str) -> Result<Host> {
+    let r = lock(&core.store).rows("Hosts").into_iter().find(|r| r.get("name").is_some_and(|n| n.eq_ignore_ascii_case(t))); if let Some(r) = r { return Ok(resolve(core, &r)) }
+    let (user, rest) = t.rsplit_once('@').map_or((String::new(), t), |(u, r)| (u.into(), r)); let (addr, port) = rest.rsplit_once(':').and_then(|(a, p)| Some((a, p.parse().ok()?))).unwrap_or((rest, 22));
+    Ok(Host::from(&Row::from([("id".into(), format!("jump-{t}")), ("name".into(), t.into()), ("address".into(), addr.into()), ("port".into(), port.to_string()), ("user".into(), user)])))
+}
+async fn connect(core: &Arc<Core>, host: &Host, depth: u8) -> Result<Arc<Conn>> {
+    if depth > 5 { bail!("Too many jump hosts in a row. Check for a loop") }
+    let text = std::fs::read_to_string(known_path(core)).unwrap_or_default(); let mut pref = Preferred::DEFAULT.clone(); pref.key = hostkeys::prefer(&text, &host.addr, host.port, pref.key.to_vec()).into();
+    let cfg = Arc::new(client::Config { nodelay: true, preferred: pref, keepalive_interval: Some(Duration::from_secs(20)), keepalive_max: 3, ..Default::default() });
+    let (forwards, why): (Forwards, Arc<Mutex<Option<String>>>) = Default::default(); let hd = Handler { core: Arc::downgrade(core), host: host.clone(), forwards: forwards.clone(), why: why.clone() };
+    let (r, via) = if host.jump.is_empty() {
+        let tcp = tokio::time::timeout(Duration::from_secs(12), dial(host)).await.map_err(|_| anyhow!("{} did not answer in 12 seconds", host.addr))?.map_err(|e| plain(e, host))?; let _ = tcp.set_nodelay(true);
+        (client::connect_stream(cfg, tcp, hd).await, None)
+    } else {
+        let mut via = None; for (i, j) in host.jump.split(',').map(str::trim).filter(|x| !x.is_empty()).enumerate() { let mut j = jump(core, j)?; if i > 0 || j.id == host.id { bail!("Use one jump host here. For a chain, set a jump host on the jump host itself") } j.after.clear(); via = Some(if j.id.starts_with("jump-") { Box::pin(connect(core, &j, depth + 1)).await? } else { let s = core.conns.lock().await.entry(j.id.clone()).or_default().clone(); let mut s = s.lock().await; match &*s { Some(c) if !c.h.is_closed() => c.clone(), _ => { let c = Box::pin(connect(core, &j, depth + 1)).await?; *s = Some(c.clone()); c } } }) }
+        let v = via.context("The jump host is empty")?; let ch = v.h.channel_open_direct_tcpip(host.addr.clone(), host.port as u32, "127.0.0.1", 0).await.map_err(|e| anyhow!("{} could not reach {}: {e}", v.host.name, host.addr))?;
+        (client::connect_stream(cfg, ch.into_stream(), hd).await, Some(v))
+    };
+    let mut h = r.map_err(|e| match lock(&why).take() { Some(w) => anyhow!(w), None => plain(e, host) })?;
+    let pw = login(core, &mut h, host).await?; if let Some(p) = &pw { lock(&core.typed).insert(host.id.clone(), p.clone()); }
+    let bash = tokio::time::timeout(Duration::from_secs(4), exec(&h, "echo \"SC:$SHELL\"")).await.ok().and_then(|r| r.ok()).is_some_and(|(o, _)| o.lines().any(|l| l.starts_with("SC:") && l.ends_with("/bash")));
+    Ok(Arc::new(Conn { h: ManuallyDrop::new(h), host: host.clone(), sudo: Mutex::new(pw), sftp: Default::default(), forwards, bash, _via: via }))
+}
+
+fn expand(core: &Core, p: &str) -> PathBuf { p.strip_prefix("~/").map(|r| core.home.join(r)).unwrap_or(p.into()) }
+async fn key(core: &Core, host: &Host, name: &str, text: String, slot: String, asked: bool) -> Result<Option<PrivateKey>> {
+    let mut pass: Option<String> = None; let mut tries = 0;
+    loop {
+        match decode_secret_key(&text, pass.as_deref()) {
+            Ok(k) => return Ok(Some(k)),
+            Err(e) if pass.is_none() && !matches!(e, keys::Error::KeyIsEncrypted) && !text.contains("ENCRYPTED") => return if asked { Err(anyhow!("Cannot use the key {name}: {e}")) } else { Ok(None) },
+            Err(_) if !asked => return Ok(None), Err(_) => {}
+        }
+        if tries == 0 && let Some(x) = secrets::get(slot.clone()).await && decode_secret_key(&text, Some(&x)).is_ok() { pass = Some(x); continue }
+        if tries == 3 { bail!("Wrong passphrase") } tries += 1;
+        let Some(a) = core.ask(json!({"kind":"passphrase","host":host.name,"key":name.rsplit('/').next(),"again":tries > 1})).await else { bail!("Cancelled") };
+        let v = s(&a, "text").to_string(); if a["save"] == true && decode_secret_key(&text, Some(&v)).is_ok() { let _ = secrets::set(slot.clone(), v.clone()).await; } pass = Some(v);
+    }
+}
+fn has(m: &MethodSet, k: MethodKind) -> bool { m.iter().any(|x| *x == k) }
+/// Key, then agent, then your usual keys, then code or password. Returns the password when one was used, because sudo often takes the same one.
+async fn login(core: &Core, h: &mut client::Handle<Handler>, host: &Host) -> Result<Option<String>> {
+    let u = host.user.clone(); let mut left = match h.authenticate_none(u.clone()).await? { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, .. } => remaining_methods };
+    if has(&left, MethodKind::PublicKey) {
+        let hash = h.best_supported_rsa_hash().await?.flatten(); let mut files = vec![]; if host.pasted { files.push((PathBuf::new(), true)) } else if !host.key.is_empty() { files.push((expand(core, &host.key), true)) }
+        if host.key.is_empty() && !host.pasted {
+            if let Ok(mut a) = AgentClient::connect_env().await { for i in a.request_identities().await.unwrap_or_default().into_iter().take(4) { let k = i.public_key().into_owned(); let hh = if matches!(k.algorithm(), Algorithm::Rsa { .. }) { hash } else { None }; if let Ok(r) = h.authenticate_publickey_with(u.clone(), k, hh, &mut a).await { match r { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, partial_success } => { left = remaining_methods; if partial_success { break } } } } } }
+            for n in ["id_ed25519", "id_ecdsa", "id_rsa"] { let p = core.home.join(".ssh").join(n); if p.exists() { files.push((p, false)) } }
+        }
+        for (p, asked) in files { if !has(&left, MethodKind::PublicKey) || h.is_closed() { break }
+            let name = if host.pasted { "you pasted".to_string() } else { p.display().to_string() };
+            let text = if host.pasted { match secrets::get(format!("login:{}:key", host.login)).await { Some(t) => t, None => bail!("The pasted key of this login is no longer saved. Open the login and paste it again") } } else { std::fs::read_to_string(&p).with_context(|| format!("Cannot read the key {name}"))? };
+            let slot = if host.login.is_empty() { format!("key:{name}:passphrase") } else { format!("login:{}:phrase", host.login) };
+            let Some(k) = key(core, host, &name, text, slot, asked).await? else { continue };
+            // A certificate beside the key (name-cert.pub), as ssh does it.
+            let cert = PathBuf::from(format!("{}-cert.pub", p.display())); if cert.exists() && let Ok(c) = load_openssh_certificate(&cert) { match h.authenticate_openssh_cert(u.clone(), PrivateKeyWithHashAlg::new(Arc::new(k.clone()), hash.filter(|_| matches!(k.algorithm(), Algorithm::Rsa { .. }))), c).await? { AuthResult::Success => return Ok(None), AuthResult::Failure { .. } => {} } }
+            let hh = if matches!(k.algorithm(), Algorithm::Rsa { .. }) { hash } else { None };
+            match h.authenticate_publickey(u.clone(), PrivateKeyWithHashAlg::new(Arc::new(k), hh)).await? { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, .. } => left = remaining_methods } }
+    }
+    let slot = format!("{}:password", host.id); let mut saved = if has(&left, MethodKind::Password) || has(&left, MethodKind::KeyboardInteractive) { let t = lock(&core.typed).remove(&host.id); match t { Some(t) => Some(t), None => match secrets::get(slot.clone()).await { Some(p) => Some(p), None if !host.login.is_empty() => secrets::get(format!("login:{}:password", host.login)).await, None => None } } } else { None };
+    for n in 0..4 {
+        let again = n > 0; let mut used = None; let mut keep = false;
+        if has(&left, MethodKind::Password) {
+            let p = match saved.take() { Some(p) => p, None => { let Some(a) = core.ask(json!({"kind":"password","host":host.name,"user":u,"again":again})).await else { bail!("Cancelled") }; keep = a["save"] == true; s(&a, "text").into() } };
+            match h.authenticate_password(u.clone(), p.clone()).await? { AuthResult::Success => { if keep { let _ = secrets::set(slot.clone(), p.clone()).await; } return Ok(Some(p)) } AuthResult::Failure { remaining_methods, partial_success } => { if !partial_success && !keep && !again { secrets::delete(slot.clone()).await } left = remaining_methods } }
+        } else if has(&left, MethodKind::KeyboardInteractive) {
+            let mut r = h.authenticate_keyboard_interactive_start(u.clone(), None).await?;
+            loop { match r {
+                Kbd::Success => { if keep && let Some(p) = &used { let _ = secrets::set(slot.clone(), String::clone(p)).await; } return Ok(used) }
+                Kbd::Failure { remaining_methods, .. } => { left = remaining_methods; break }
+                Kbd::InfoRequest { name, instructions, prompts } => { let mut out = vec![];
+                    for q in &prompts { let pw = !q.echo && q.prompt.to_lowercase().contains("password"); let v = match saved.take().filter(|_| pw) { Some(p) => p, None => { let Some(a) = core.ask(json!({"kind":"code","host":host.name,"user":u,"title":name,"text":instructions,"prompt":q.prompt,"echo":q.echo,"again":again,"canSave":pw})).await else { bail!("Cancelled") }; keep |= pw && a["save"] == true; s(&a, "text").to_string() } }; if pw { used = Some(v.clone()) } out.push(v) }
+                    r = h.authenticate_keyboard_interactive_respond(out).await? } } }
+        } else { bail!("{} did not accept any of your keys for {u}. Choose the right key or user in the server settings", host.name) }
+        if h.is_closed() { break }
+    }
+    bail!("{} refused the login for {u}", host.name)
+}
+
+/// Runs one command and returns its output and exit code.
+pub async fn exec(h: &client::Handle<Handler>, cmd: &str) -> Result<(String, u32)> {
+    let mut ch = h.channel_open_session().await?; ch.exec(true, cmd).await?; let (mut o, mut code) = (vec![], 0);
+    while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => { if o.len() < 256 << 10 { o.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, ChannelMsg::Failure => bail!("The server does not run commands"), _ => {} } }
+    Ok((String::from_utf8_lossy(&o).into_owned(), code))
+}
+pub fn quote(t: &str) -> String { format!("'{}'", t.replace('\'', r"'\''")) }
+
+impl Conn {
+    /// The password for sudo: this session's, then Keychain, then ask.
+    pub async fn sudo_password(&self, core: &Core, again: bool) -> Option<String> {
+        let slot = format!("{}:sudo", self.host.id);
+        if again { *lock(&self.sudo) = None; secrets::delete(slot.clone()).await }
+        if let Some(p) = lock(&self.sudo).clone() { return Some(p) } if !again && let Some(p) = secrets::get(slot.clone()).await { *lock(&self.sudo) = Some(p.clone()); return Some(p) }
+        if !again && !self.host.login.is_empty() && let Some(p) = secrets::get(format!("login:{}:password", self.host.login)).await { *lock(&self.sudo) = Some(p.clone()); return Some(p) }
+        let a = core.ask(json!({"kind":"sudo","host":self.host.name,"user":self.host.user,"again":again})).await?; let p = s(&a, "text").to_string(); if a["save"] == true { let _ = secrets::set(slot, p.clone()).await; } *lock(&self.sudo) = Some(p.clone()); Some(p)
+    }
+    /// Starts a command as root through "sudo su". Returns the channel once the command runs. One retry after a wrong password.
+    pub async fn as_root(&self, core: &Core, cmd: &str) -> Result<Channel<client::Msg>> {
+        for again in [false, true] { let n = nonce(); let mut ch = self.h.channel_open_session().await?;
+            ch.exec(true, format!("exec sudo -S -p ask{n} su -c {}", quote(&format!("echo ready{n} >&2; {cmd}")))).await?; let (mut e, mut sent) = (String::new(), false);
+            loop { match tokio::time::timeout(Duration::from_secs(20), ch.wait()).await.map_err(|_| anyhow!("sudo did not answer"))? {
+                Some(ChannelMsg::ExtendedData { data, .. }) => { e += &String::from_utf8_lossy(&data); if e.contains(&format!("ready{n}")) { return Ok(ch) }
+                    match e.matches(&format!("ask{n}")).count() { 1 if !sent => { sent = true; let Some(p) = self.sudo_password(core, again).await else { bail!("Cancelled") }; ch.data_bytes(format!("{p}\n").into_bytes()).await? } 2.. => { let _ = ch.close().await; break } _ => {} } }
+                Some(ChannelMsg::Data { .. }) | Some(ChannelMsg::Success) | Some(ChannelMsg::WindowAdjusted { .. }) | Some(ChannelMsg::Eof) => {}
+                Some(ChannelMsg::ExitStatus { .. }) | None => { let t = e.replace(&format!("ask{n}"), ""); bail!("{}", if t.trim().is_empty() { "This server did not allow sudo su" } else { t.trim() }) } _ => {} } } }
+        bail!("sudo refused the password")
+    }
+}
+
+/// Figures for the bottom bar, every 3 seconds, plus the response time.
+const FIGURES: &str = r#"[ -r /proc/stat ] || exit 0; while :; do echo "S $(head -1 /proc/stat)"; echo "M $(awk '/^MemTotal|^MemAvailable/{printf "%s ",$2}' /proc/meminfo)"; echo "D $(df -P / | awk 'END{print $5}')"; echo "U $(cut -d. -f1 /proc/uptime)"; echo "N $(awk 'NR>2&&!/ lo:/{sub(/.*:/,"");r+=$1;t+=$9}END{print r,t}' /proc/net/dev)"; echo E || exit; sleep 3; done"#;
+fn watch(core: Arc<Core>, c: Weak<Conn>) {
+    tokio::spawn(async move {
+        let Some(k) = c.upgrade() else { return }; let id = k.host.id.clone(); let ch = k.h.channel_open_session().await; let mut buf = String::new();
+        let mut ch = match ch { Ok(ch) => { let _ = ch.exec(true, FIGURES).await; Some(ch) } Err(_) => None }; drop(k); let mut last = Instant::now() - Duration::from_secs(9);
+        loop {
+            if last.elapsed() > Duration::from_secs(3) { last = Instant::now(); let Some(k) = c.upgrade() else { return }; if k.h.is_closed() { core.event(json!({"ev":"down","host":id})); drop(k); crate::term::lost(&core, &id); return } if Arc::strong_count(&k) == 1 { return } let t = Instant::now(); if tokio::time::timeout(Duration::from_secs(10), k.h.send_ping()).await.is_ok_and(|r| r.is_ok()) { core.event(json!({"ev":"ping","host":id,"ms":t.elapsed().as_millis() as u64})) } }
+            match &mut ch { Some(x) => match tokio::time::timeout(Duration::from_secs(4), x.wait()).await { Ok(Some(ChannelMsg::Data { data })) => { buf += &String::from_utf8_lossy(&data); while let Some(i) = buf.find("E\n") { core.event(json!({"ev":"figures","host":id,"text":buf[..i]})); buf.drain(..i + 2); } if buf.len() > 8192 { buf.clear() } } Ok(None) => ch = None, _ => {} }, None => tokio::time::sleep(Duration::from_secs(3)).await }
+        }
+    });
+}
+
+/// One command on several servers. Every result arrives as its own event.
+pub async fn many(core: &Arc<Core>, a: &V) -> Result<V> {
+    let (cmd, root, run) = (s(a, "cmd").to_string(), a["root"] == true, a["run"].clone());
+    for id in a["hosts"].as_array().context("no servers")?.iter().filter_map(|x| x.as_str().map(String::from)) { let (core, cmd, run) = (core.clone(), cmd.clone(), run.clone());
+        tokio::spawn(async move { let work = async { let h = core.host(&id)?; let c = get(&core, &h).await?;
+                if !root { return exec(&c.h, &cmd).await } let mut ch = c.as_root(&core, &cmd).await?; let (mut o, mut code) = (vec![], 0); while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => { if o.len() < 256 << 10 { o.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok((String::from_utf8_lossy(&o).into_owned(), code)) };
+            let r: Result<(String, u32)> = tokio::time::timeout(Duration::from_secs(180), work).await.unwrap_or_else(|_| Err(anyhow!("No answer in 3 minutes")));
+            core.event(match r { Ok((o, c)) => json!({"ev":"many","run":run,"host":id,"out":o.trim_end(),"code":c}), Err(e) => json!({"ev":"many","run":run,"host":id,"out":e.to_string(),"code":-1}) }); release(&core, &id).await }); }
+    Ok(V::Null)
+}
+
+/// Reads ~/.ssh/config. The real ssh program resolves each name, so Include, Match and wildcards work.
+pub fn import(core: &Core) -> Result<V> {
+    fn names(p: &std::path::Path, home: &std::path::Path, out: &mut Vec<String>, depth: u8) { let Ok(t) = std::fs::read_to_string(p) else { return };
+        for l in t.lines() { let l = l.trim().replace('=', " "); let mut w = l.split_whitespace(); match w.next().map(|x| x.to_lowercase()).as_deref() { Some("host") => out.extend(w.map(|x| x.trim_matches('"').to_string()).filter(|x| !x.contains(['*', '?', '!']))),
+            Some("include") if depth < 4 => for i in w { let i = i.trim_matches('"'); let full = i.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| if i.starts_with('/') { i.into() } else { home.join(".ssh").join(i) }); match (full.file_name().and_then(|f| f.to_str()).filter(|f| f.contains('*')), full.parent()) { (Some(pat), Some(d)) => { let (a, b) = pat.split_once('*').unwrap(); let mut v: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|e| e.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with(a) && f.ends_with(b))).collect(); v.sort(); for f in v { names(&f, home, out, depth + 1) } } _ => names(&full, home, out, depth + 1) } }, _ => {} } } }
+    let cfg = core.home.join(".ssh/config"); let mut all = vec![]; names(&cfg, &core.home, &mut all, 0); let mut seen = std::collections::HashSet::new(); all.retain(|n| seen.insert(n.clone())); let mut rows = vec![];
+    for n in all.iter().take(500) { let o = std::process::Command::new("ssh").arg("-F").arg(&cfg).args(["-G", "--", n]).output()?; let o = String::from_utf8_lossy(&o.stdout).into_owned(); let g = |k: &str| o.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix(' ')).unwrap_or("").to_string(); let host = g("hostname"); if host.is_empty() { continue }
+        let file = o.lines().filter_map(|l| l.strip_prefix("identityfile ")).find(|p| !["~/.ssh/id_rsa", "~/.ssh/id_ecdsa", "~/.ssh/id_ecdsa_sk", "~/.ssh/id_ed25519", "~/.ssh/id_ed25519_sk", "~/.ssh/id_xmss", "~/.ssh/id_dsa"].contains(p)).unwrap_or("").to_string(); let jump = g("proxyjump");
+        rows.push(json!({"name":n,"address":host,"port":g("port"),"user":g("user"),"key":file,"jump":if jump == "none" { String::new() } else { jump }})) }
+    Ok(json!(rows))
+}
