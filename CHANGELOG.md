@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.1
+
+- New design: a solid 38 px toolbar, the terminal edge to edge, one size scale. No window glass
+- Fixed: with Keychain off, "Save in Keychain" came back after anything was saved
+- Fixed: a file dropped from Finder goes to the split it is dropped on. Uploading over a file keeps its owner when you are root, and a symlink stays a link. The file selection clears when the folder changes
+- Tested on Linux against real SSH servers. The Mac window itself has not been checked yet
+
 ## 0.2.0
 
 - The terminal on this Mac opens from an icon in the top bar. It is no longer listed with the servers

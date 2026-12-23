@@ -4,6 +4,12 @@ A compact SSH client for the Mac: terminals, draggable splits, files as you or a
 
 For Apple Silicon Macs, macOS 13 or later. No cloud, no accounts. Formerly called SSHClient; the code and data folder keep that name.
 
+## Install
+
+1. Download `Hatch-<version>.dmg` from [Releases](https://github.com/harshakondreddy/Hatch/releases/latest).
+2. Open it and drag Hatch to Applications.
+3. The app is not notarized by Apple, so the first start is blocked. Open System Settings > Privacy & Security and choose Open Anyway.
+
 ## Build
 
     bash build.sh
@@ -13,7 +19,7 @@ It installs Rust in your home folder if needed, builds the app, puts it in Appli
 ## Release a new version
 
 1. Change `version` in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, and add a line to `CHANGELOG.md`.
-2. Commit, then tag and push: `git tag v0.2.0 && git push origin main v0.2.0`
+2. Commit, then tag and push: `git tag v0.2.1 && git push origin main v0.2.1`
 
 GitHub builds the installer and adds it to Releases. It is not notarized by Apple, so on another Mac the first start needs System Settings > Privacy & Security > Open Anyway.
 
@@ -27,7 +33,7 @@ GitHub builds the installer and adds it to Releases. It is not notarized by Appl
 
 - `src-tauri/src/lib.rs`: the core behind one function
 - `ssh.rs` login and connections, `term.rs` terminals and root, `files.rs` files, `tunnels.rs`, `store.rs` spreadsheet, `secrets.rs` passwords
-- `main.rs`: window, menu, glass
+- `main.rs`: window and menu
 - `ui/`: the interface, plain JavaScript with xterm.js
 - `demo/`: the same interface with made-up servers. `python3 demo/build.py` writes `demo/site`
 
@@ -37,4 +43,4 @@ They need Linux and root, because they create temporary users and SSH servers. U
 
     cd src-tauri && cargo build --no-default-features --features dev && cd ..
     export DEVSERVER=$PWD/src-tauri/target/debug/devserver
-    python3 tests/ui.py; python3 tests/cases.py
+    python3 tests/ui.py; python3 tests/cases.py; python3 tests/fixes.py

@@ -1,4 +1,4 @@
-# Test status, version 0.2.0
+# Test status, version 0.2.1
 
 Update, December 22, 2026, after the rename to Hatch: `ui.py` 68 of 68 and `cases.py` 83 of 83 pass again on Linux. Hatch builds on the Mac.
 
@@ -19,7 +19,23 @@ On Linux, real SSH servers, version 0.2.0. `tests/ui.py` 68 of 68, `tests/cases.
 
 On the Mac: 0.2.0 builds and installs without errors (12 MB, limit was 40 MB). Nothing else in 0.2.0 has been checked there.
 
+`tests/fixes.py` (5 of 5) covers the drop target, uploading over another owner's file or a symlink, and the selection across folders. The drop position on the Mac can only be checked by hand.
+
+## Checked on this Mac, December 22, 2026, late
+
+A test copy of the core on this Mac, with the interface in a browser, against the lab server. Not the native window.
+
+Passed: first-time identity question (fingerprint matches), password login on lab-free and lab-ask, `sudo su` on both, amber root tab and root files, live CPU/memory/disk, file list, right-click Download, upload over a symlink keeps the link, a drop on the other split goes there (drop simulated), selection clears on folder change, terminal on this Mac from the top bar, no "Save in Keychain" or "Lock now", no password in the data folder.
+
+Found and fixed: after anything was saved, "Save in Keychain" and the Keychain wording came back.
+
+Not checked: the native window. Real Finder drag and drop, right-click in the app itself, glass and window buttons, trackpad in Vim, sleep and wake, copy and paste, memory use, installing. The access prompt for computer control was not answered.
+
+Final Linux run on the current files, new design included: `cargo test` 1 of 1, `ui.py` 68 of 68, `cases.py` 85 of 85 (with `SLOW=1`), `fixes.py` 5 of 5.
+
 ## To check on the Mac
+
+New design, after building: window buttons centered in the 38 px toolbar, the window still drags by the toolbar, and the solid look (no glass) is right.
 
 | ID | Do this | Must happen |
 | --- | --- | --- |

@@ -47,11 +47,15 @@ pub async fn call(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
 }
 async fn remove(f: &SftpSession, p: String) -> Result<()> { let m = f.symlink_metadata(p.clone()).await.map_err(ftp)?; if m.is_dir() && !m.is_symlink() { for e in f.read_dir(p.clone()).await.map_err(ftp)? { Box::pin(remove(f, join(&p, &e.file_name()))).await? } f.remove_dir(p).await.map_err(ftp) } else { f.remove_file(p).await.map_err(ftp) } }
 async fn put(core: &Core, f: &SftpSession, from: PathBuf, dir: String) -> Result<u32> {
-    let name = from.file_name().context("no name")?.to_string_lossy().into_owned(); let to = join(&dir, &name); let m = fs::metadata(&from).await?;
+    let name = from.file_name().context("no name")?.to_string_lossy().into_owned(); let mut to = join(&dir, &name); let m = fs::metadata(&from).await?;
     if m.is_dir() { let _ = f.create_dir(to.clone()).await; let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { n += Box::pin(put(core, f, e.path(), to.clone())).await? } return Ok(n) }
+    // A symlink stays a symlink: the file it points to gets the new content.
+    if f.symlink_metadata(to.clone()).await.is_ok_and(|m| m.is_symlink()) && let Ok(real) = f.canonicalize(to.clone()).await { to = real.to_string() }
     let part = format!("{to}.part"); let (mut r, mut w) = (fs::File::open(&from).await?, f.create(part.clone()).await.map_err(ftp)?); let (mut b, mut n, mut t) = (vec![0; 256 << 10], 0u64, Instant::now());
     loop { let k = r.read(&mut b).await?; if k == 0 { break } w.write_all(&b[..k]).await?; n += k as u64; progress(core, &name, true, n, m.len(), &mut t, false) } w.shutdown().await?;
     let old = f.metadata(to.clone()).await.ok(); if !f.posix_rename(part.clone(), to.clone()).await.unwrap_or(false) { let _ = f.remove_file(to.clone()).await; f.rename(part, to.clone()).await.map_err(ftp)? }
+    // The old owner and group come back. Only root can do this, and it goes before the mode because chown clears bits.
+    if let Some(o) = &old && let Ok(mut x) = f.metadata(to.clone()).await && (x.uid, x.gid) != (o.uid, o.gid) { x.uid = o.uid; x.gid = o.gid; x.permissions = None; x.size = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to.clone(), x).await; }
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let mode = old.and_then(|m| m.permissions).unwrap_or(m.permissions().mode()) & 0o777; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o777 | mode); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to, x).await; } }
     progress(core, &name, true, n, m.len(), &mut t, true); Ok(1)
 }
