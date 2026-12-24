@@ -1,8 +1,8 @@
-# Pushing a tag such as v0.2.0 builds the installer and publishes it under Releases.
+# Runs only by hand: Actions > Release > Run workflow. Builds the installer for the version in
+# Cargo.toml, tags it and publishes it under Releases.
 name: Release
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -10,8 +10,13 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Tag must match the version in Cargo.toml
-        run: test "v$(awk -F'"' '/^version/{print $2; exit}' src-tauri/Cargo.toml)" = "$GITHUB_REF_NAME"
+      - name: Version from Cargo.toml, stop if already released
+        run: |
+          TAG="v$(awk -F'"' '/^version/{print $2; exit}' src-tauri/Cargo.toml)"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG is already released. Change the version first."; exit 1; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: bash build.sh
       - name: Release notes, install steps and this version's changes
         run: |
@@ -24,8 +29,8 @@ jobs:
             echo "3. Open System Settings > Privacy & Security, scroll down and choose Open Anyway."
             echo
             echo "## Changes"
-            awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md
+            awk -v v="## ${TAG#v}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md
           } > notes.md
-      - run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "Hatch $GITHUB_REF_NAME" --notes-file notes.md
+      - run: gh release create "$TAG" dist/*.dmg --target "$GITHUB_SHA" --title "Hatch $TAG" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
