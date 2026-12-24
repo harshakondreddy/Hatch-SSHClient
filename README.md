@@ -8,6 +8,7 @@ For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Inte
 
 *Screenshots are from the demo version of the interface, with made-up servers.*
 
+- [Tech stack](#tech-stack)
 - [Download and install](#download-and-install)
 - [First steps](#first-steps)
 - [Features](#features)
@@ -17,6 +18,17 @@ For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Inte
 - [Build it yourself on a fresh Mac](#build-it-yourself-on-a-fresh-mac)
 - [Publish a new release](#publish-a-new-release)
 - [Code and tests](#code-and-tests)
+
+## Tech stack
+
+| Part | Built with |
+| --- | --- |
+| App shell | [Tauri 2](https://tauri.app), a native macOS window with a web view |
+| Core | Rust: SSH, SFTP, jump hosts, proxies and tunnels with [russh](https://github.com/warp-tech/russh), async with Tokio |
+| Interface | Plain JavaScript, HTML and CSS, terminals with [xterm.js](https://xtermjs.org), no build step |
+| Storage | One `.xlsx` spreadsheet |
+| Tests | Python and Playwright against real Linux SSH servers |
+| Releases | GitHub Actions on a macOS runner |
 
 ## Download and install
 
@@ -209,3 +221,7 @@ The tests need Linux and root, because they create temporary users and SSH serve
 ## Not built yet
 
 Resuming a broken transfer, moving a terminal to its own window, sleeping tabs, and locking the whole app.
+
+## License
+
+[MIT](LICENSE)
