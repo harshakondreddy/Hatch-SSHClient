@@ -1,6 +1,6 @@
 [package]
 name = "sshclient"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "A compact SSH client for the Mac"
 publish = false
@@ -22,7 +22,7 @@ required-features = ["dev"]
 
 [features]
 default = ["app"]
-app = ["dep:tauri", "tauri/custom-protocol", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-dialog"]
+app = ["dep:tauri", "tauri/custom-protocol", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-dialog", "dep:tauri-plugin-window-state"]
 # Off for now: passwords stay in memory until quit. Build with --features keychain to save them again.
 keychain = []
 dev = ["dep:tokio-tungstenite", "dep:futures-util"]
@@ -47,6 +47,7 @@ sha1 = "0.11"
 tauri = { version = "2.13", features = ["macos-private-api"], optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
+tauri-plugin-window-state = { version = "2", optional = true }
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.28", optional = true }
 

@@ -1,4 +1,4 @@
-//! Everything except passwords is one spreadsheet: ~/Library/Application Support/SSHClient/hosts.xlsx.
+//! Everything, saved passwords included, is one spreadsheet (mode 0600): ~/Library/Application Support/SSHClient/hosts.xlsx.
 //! Edits made in Excel or Numbers are merged with edits made in the app.
 use crate::merge::{self, Row, Rows};
 use anyhow::{Context, Result};
@@ -8,8 +8,8 @@ use serde_json::{Map, Value as V};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, time::SystemTime};
 
 pub const SHEETS: [(&str, &[&str]); 6] = [
-    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login"]),
-    ("Logins", &["id", "name", "user", "kind", "file", "pw", "phrase"]),
+    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login", "password"]),
+    ("Logins", &["id", "name", "user", "kind", "file", "pw", "phrase", "password"]),
     ("Snippets", &["id", "name", "command"]),
     ("Words", &["id", "text", "color", "style", "capitals", "whole", "on"]),
     ("Tunnels", &["id", "name", "host", "kind", "local", "target", "on"]),
@@ -84,6 +84,9 @@ impl Store {
         for r in rows { let mut row: Row = r.as_object().context("bad row")?.iter().map(|(k, v)| (k.clone(), match v { V::String(s) => s.clone(), V::Bool(true) => "yes".into(), V::Bool(false) | V::Null => String::new(), o => o.to_string() })).collect();
             let id = row.get("id").filter(|i| !i.is_empty()).cloned().unwrap_or_else(new_id); row.insert("id".into(), id.clone());
             if let Some(old) = base.rows.get(&id) { for (k, v) in old { row.entry(k.clone()).or_insert_with(|| v.clone()); } }
+            if n == "Hosts" { row.remove("pw"); // only says to the window that a password is saved
+                // A duplicated server: the window never holds the password, so it is copied here. "password": "" means the copy logs in another way.
+                if let Some(from) = row.remove("from") && !row.contains_key("password") && let Some(p) = base.rows.get(&from).and_then(|r| r.get("password")) { row.insert("password".into(), p.clone()); } }
             row.retain(|_, v| !v.is_empty()); order.push(id.clone()); mine.insert(id, row); }
         self.refresh()?; let s = self.book.get_mut(n).context("unknown sheet")?;
         let (mut all, _) = merge::merge(&base.rows, &mine, &s.rows);

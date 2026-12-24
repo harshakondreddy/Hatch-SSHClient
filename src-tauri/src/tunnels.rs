@@ -14,6 +14,11 @@ async fn socks(c: Arc<Conn>, mut s: TcpStream) -> Result<()> {
     if q[1] != 1 { s.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await?; return Ok(()) }
     match c.h.channel_open_direct_tcpip(h, p as u32, "127.0.0.1", 0).await { Ok(ch) => { s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?; copy_bidirectional(&mut ch.into_stream(), &mut s).await?; } Err(_) => s.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await? } Ok(())
 }
+/// The server forgets a remote tunnel when the connection goes, so it is shown as off.
+pub async fn lost(core: &Core, host: &str) {
+    let mut t = core.tunnels.lock().await; let gone: Vec<String> = t.iter().filter(|(_, r)| r.host == host && r.remote.as_ref().is_some_and(|(c, _)| c.h.is_closed())).map(|(i, _)| i.clone()).collect();
+    for id in gone { t.remove(&id); core.event(json!({"ev":"tunnel","id":id,"error":"The tunnel stopped: the connection was lost"})) }
+}
 pub async fn set(core: &Arc<Core>, id: &str, on: bool) -> Result<V> {
     let old = core.tunnels.lock().await.remove(id); if let Some(r) = old { if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } if !on { ssh::release(core, &r.host).await } } if !on { return Ok(V::Null) }
     let row = lock(&core.store).rows("Tunnels").into_iter().find(|r| r["id"] == id).context("That tunnel is gone")?; let g = |k: &str| row.get(k).cloned().unwrap_or_default();

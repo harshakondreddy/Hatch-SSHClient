@@ -33,6 +33,26 @@ Not checked: the native window. Real Finder drag and drop, right-click in the ap
 
 Final Linux run on the current files, new design included: `cargo test` 1 of 1, `ui.py` 68 of 68, `cases.py` 85 of 85 (with `SLOW=1`), `fixes.py` 5 of 5.
 
+## Checked in the app on this Mac, December 23, 2026
+
+0.2.1, built and installed with `bash build.sh`, tested with screen control against the lab server.
+
+Passed: password login, live figures, typing, file side bar follows the terminal, right-click Download (file arrived in Downloads, content right), real Finder drag and drop onto the split without focus (file landed in that split's folder), `sudo su` with the password filled in and amber tab, split right, terminal on this Mac, copy and paste, dragging the window by the top bar. Memory about 85 MB resident for the app and its web processes.
+
+Fixed after this run: the Servers icon sat about 4 pt from the green window button; the top bar now starts 8 pt further right.
+
+Not checked: drop onto the file list and drag back out to Finder, trackpad in Vim, sleep and wake, double-click zoom, Touch ID.
+
+## Later on December 23, 2026
+
+Bugs 5 to 9 and the split limit fixed, each reproduced first in `tests/fixes.py`. Linux: `cargo test` 1 of 1, `fixes.py` 12 of 12, `ui.py` 68 of 68, `cases.py` 85 of 85 (with `SLOW=1`). Rebuilt and reinstalled.
+
+These fixes have not been checked in the app on the Mac: the testing stopped when another app's window ("Hackey") covered Hatch. Dragging a file out to a chosen place in Finder is not built; it saves to Downloads.
+
+## Harsha's 15 points, December 23, 2026
+
+Built, then added: see-through for the whole window, names on the top bar icons, the line under server groups removed. Linux: `new.py` 38 of 38, `ui.py` 68 of 68, `cases.py` 85 of 85 (with `SLOW=1`), `fixes.py` 12 of 12. Seen in the app on the Mac: SSH key login to the lab server, file list, top bar names, see-through layout. To check by eye: how see-through looks over your real desktop (screen captures hide other windows), and password login.
+
 ## To check on the Mac
 
 New design, after building: window buttons centered in the 38 px toolbar, the window still drags by the toolbar, and the solid look (no glass) is right.
@@ -64,3 +84,14 @@ New design, after building: window buttons centered in the 38 px toolbar, the wi
 
 - I4: scan the code for keys and passwords. `lab123` in `tests/lab.sh` is only for the local test server
 - `build.log`, `lab.log` and `dist/` are already kept out by `.gitignore`
+
+December 23, 2026, after the audit's stress test: fixed the top bar with many tabs, the empty file panel after a drop, one Enter to reconnect a server's lost terminals, numbered tab names, and added editor colors, line numbers and Cmd+F (`ui/editor.js`). Linux: `new.py` 71 of 71, `ui.py` 68 of 68, `cases.py` 85 of 85, `fixes.py` 12 of 12. To check on the Mac: opening and typing in a file near 2 MB (slow in the Linux test engine), and the editor colors in both themes. The demo builds with the new editor but has not been published.
+
+Later the same day, from his screenshots: split tab marked as one, centred top bar highlights, Files and its side bar at the right, SFTP button only on the Servers screen, thin dividers, tidier Servers pull-out, one Appearance settings page, five color schemes, highlight preview and saved word styles. Linux: `new.py` 85 of 85, `ui.py` 68 of 68, `cases.py` 85 of 85, `fixes.py` 12 of 12. To check on the Mac: see-through switching and dividers over a busy wallpaper (tests cannot show the desktop behind the window). `CLAUDE.md` still describes the old top bar and Settings sections.
+
+Layout pass, December 23, 2026: `tests/layout.py` checks every screen at 640x400, 900x600, 1180x740 and 1920x1080 with up to 20 tabs and 8 panes (nothing off the window or overlapping, no cut text, terminals fill their pane) and passes. Fixed from it: split tab in narrow or crowded bars, the tab count with one tab, dialogs opening scrolled past their title. Full screen, minimize and restore still need a look on the Mac.
+
+Tests now run with `bash tests/vm.sh <file>`, which keeps the test VM (`hatchui`) stopped between runs. `bash tests/vm.sh delete` removes it.
+
+`tests/every.py` presses every control on every screen (about 6 minutes) and reports unnamed or dead controls and script errors. `ONLY='editor,find' bash tests/vm.sh every` runs some screens only.
+

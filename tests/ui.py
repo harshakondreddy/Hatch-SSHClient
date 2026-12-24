@@ -50,7 +50,7 @@ try:
     def host(n): srv(); srow(n).dblclick()
     def tab(n): g.locator('.tab,.nm').filter(has_text=n).first.click()
     def files(on=True):
-        if g.is_visible('#fp')!=on: g.click('#left [data-t=dir]')
+        if g.is_visible('#fp')!=on: g.click('#tools [data-t=dir]')
     def become(): g.locator('.pane.on .tt').click(); until(lambda:g.evaluate('()=>ui.active.ready===true')); g.keyboard.type('sudo su'); g.keyboard.press('Enter')
     def login(name,user,pw='',file='',text='',phrase=''):
         srv('logins'); g.click('#nl'); g.fill('#ln',name); g.fill('#lu',user); g.fill('#lp',pw)
@@ -60,7 +60,7 @@ try:
     ok('empty list offers to add or import',g.is_visible('#h1') and g.is_visible('#im0')); g.click('#im0'); ok('~/.ssh/config is read with the real ssh program',until(lambda:'lab-a' in g.inner_text('#sheet')) and 'ops@10.9.8.7:2200' in g.inner_text('#sheet')); g.click('#ok'); ok('imported servers are in the list',until(lambda:'lab-b' in g.inner_text('#sl')))
     def add(name,addr,user='',group='Lab',root=False,jump='',key='',after='',log=''):
         key and login(name+' key',user or addr.split('@')[0],file=key); srv(); g.click('#ns'); g.fill('#hn',name); g.fill('#ha',addr); g.fill('#hg',group); (key or log) and g.select_option('#hl',label=re.compile(re.escape(log or name+' key'))) if False else None
-        if key or log: g.eval_on_selector('#hl',"(e,n)=>{e.value=[...e.options].find(o=>o.textContent.startsWith(n+' (')).value;e.dispatchEvent(new Event('change'))}",log or name+' key')
+        if key or log: g.click('#has [data-v=saved]'); g.eval_on_selector('#hl',"(e,n)=>{e.value=[...e.options].find(o=>o.textContent.startsWith(n+' (')).value;e.dispatchEvent(new Event('change'))}",log or name+' key')
         elif user: g.fill('#hu',user)
         if jump: g.click('#jo'); g.click('#js [data-v=list]'); g.select_option('#hj',label=jump)
         g.fill('#hc',after); root and g.click('#hr'); g.click('#sheet #ok'); until(lambda:name in g.inner_text('#sl'))

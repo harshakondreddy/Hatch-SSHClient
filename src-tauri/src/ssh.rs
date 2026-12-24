@@ -7,25 +7,25 @@ use serde_json::{Value as V, json};
 use std::{collections::HashMap, mem::ManuallyDrop, path::PathBuf, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 use tokio::net::TcpStream;
 
-#[derive(Clone, Debug)] pub struct Host { pub id: String, pub name: String, pub addr: String, pub port: u16, pub user: String, pub key: String, pub jump: String, pub root: bool, pub after: String, pub proxy: String, pub login: String, pub pasted: bool }
+#[derive(Clone, Debug)] pub struct Host { pub id: String, pub name: String, pub addr: String, pub port: u16, pub user: String, pub key: String, pub jump: String, pub root: bool, pub after: String, pub proxy: String, pub login: String, pub pasted: bool, pub password: String }
 impl From<&Row> for Host { fn from(r: &Row) -> Host { let g = |k: &str| r.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
-    Host { id: g("id"), name: g("name"), addr: if g("address").is_empty() { g("name") } else { g("address") }, port: g("port").parse().unwrap_or(22), user: if g("user").is_empty() { std::env::var("USER").unwrap_or("root".into()) } else { g("user") }, key: g("key"), jump: g("jump"), root: !g("root").is_empty(), after: g("after"), proxy: g("proxy"), login: String::new(), pasted: false } } }
+    Host { id: g("id"), name: g("name"), addr: if g("address").is_empty() { g("name") } else { g("address") }, port: g("port").parse().unwrap_or(22), user: if g("user").is_empty() { std::env::var("USER").unwrap_or("root".into()) } else { g("user") }, key: g("key"), jump: g("jump"), root: !g("root").is_empty(), after: g("after"), proxy: g("proxy"), login: String::new(), pasted: false, password: r.get("password").cloned().unwrap_or_default() } } }
 /// A row from the list, with the login and jump host that apply to it: its own, or the ones set for every server.
 pub fn resolve(core: &Core, r: &Row) -> Host {
     let mut h = Host::from(r); let own = r.get("login").map(|x| x.trim()).unwrap_or("").to_string(); let typed = r.get("user").is_some_and(|u| !u.trim().is_empty());
     let id = match own.as_str() { "ask" => String::new(), "" => core.setting("login"), x => x.into() }; let logins = lock(&core.store).rows("Logins");
     if !id.is_empty() && let Some(l) = logins.iter().find(|l| l["id"] == id) { let g = |k: &str| l.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
-        if !own.is_empty() || !typed || h.user == g("user") { if !g("user").is_empty() { h.user = g("user") } h.login = id; match g("kind").as_str() { "file" => h.key = g("file"), "text" => { h.pasted = true; h.key.clear() } _ => {} } } }
+        if !own.is_empty() || !typed || h.user == g("user") { if !g("user").is_empty() { h.user = g("user") } if h.password.is_empty() { h.password = l.get("password").cloned().unwrap_or_default() } h.login = id; match g("kind").as_str() { "file" => h.key = g("file"), "text" => { h.pasted = true; h.key.clear() } _ => {} } } }
     if h.jump == "direct" { h.jump.clear() } else if h.jump.is_empty() { let d = core.setting("jump"); let hosts = lock(&core.store).rows("Hosts"); let (mut n, mut own) = (d.clone(), false);
         for _ in 0..6 { if n.is_empty() || n == "direct" { break } if n == h.name { own = true; break } n = hosts.iter().find(|r| r.get("name") == Some(&n)).and_then(|r| r.get("jump").cloned()).unwrap_or_default() } if !own { h.jump = d } }
     h
 }
-/// Saves or removes the secrets of a login. Only Keychain ever holds them.
+/// Saves or removes the key and passphrase of a login. Passwords are a column of its row in the spreadsheet.
 pub async fn keep_login(a: &V) -> Result<V> {
     let id = s(a, "id"); if id.is_empty() { bail!("no login") } let slot = |k: &str| format!("login:{id}:{k}");
     if a["drop"] == true { for k in ["password", "key", "phrase"] { secrets::delete(slot(k)).await } return Ok(V::Null) }
     let (key, phrase) = (s(a, "key").trim(), s(a, "phrase")); if !key.is_empty() { let t = format!("{key}\n"); match decode_secret_key(&t, Some(phrase).filter(|p| !p.is_empty())) { Ok(_) => {} Err(keys::Error::KeyIsEncrypted) if phrase.is_empty() => {} Err(_) if key.contains("ENCRYPTED") && phrase.is_empty() => {} Err(e) if !phrase.is_empty() => bail!("The passphrase does not open this key: {e}"), Err(e) => bail!("This key cannot be used: {e}") } secrets::set(slot("key"), t).await? }
-    if !phrase.is_empty() { secrets::set(slot("phrase"), phrase.into()).await? } if !s(a, "password").is_empty() { secrets::set(slot("password"), s(a, "password").into()).await? } Ok(V::Null)
+    if !phrase.is_empty() { secrets::set(slot("phrase"), phrase.into()).await? } Ok(V::Null)
 }
 
 pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
@@ -102,13 +102,19 @@ async fn dial(host: &Host) -> Result<TcpStream> {
         _ => bail!("Write the proxy as socks5://name:port or http://name:port") }
     Ok(t)
 }
+/// A server written as text: user@address:port. The user and the port can be left out.
+pub fn typed_row(id: &str, t: &str) -> Row {
+    let (user, rest) = t.rsplit_once('@').map_or((String::new(), t), |(u, r)| (u.into(), r)); let (addr, port) = rest.rsplit_once(':').and_then(|(a, p)| Some((a, p.parse().ok()?))).unwrap_or((rest, 22u16));
+    Row::from([("id".into(), id.into()), ("name".into(), t.into()), ("address".into(), addr.into()), ("port".into(), port.to_string()), ("user".into(), user)])
+}
 fn jump(core: &Core, t: &str) -> Result<Host> {
     let r = lock(&core.store).rows("Hosts").into_iter().find(|r| r.get("name").is_some_and(|n| n.eq_ignore_ascii_case(t))); if let Some(r) = r { return Ok(resolve(core, &r)) }
-    let (user, rest) = t.rsplit_once('@').map_or((String::new(), t), |(u, r)| (u.into(), r)); let (addr, port) = rest.rsplit_once(':').and_then(|(a, p)| Some((a, p.parse().ok()?))).unwrap_or((rest, 22));
-    Ok(Host::from(&Row::from([("id".into(), format!("jump-{t}")), ("name".into(), t.into()), ("address".into(), addr.into()), ("port".into(), port.to_string()), ("user".into(), user)])))
+    Ok(Host::from(&typed_row(&format!("jump-{t}"), t)))
 }
 async fn connect(core: &Arc<Core>, host: &Host, depth: u8) -> Result<Arc<Conn>> {
     if depth > 5 { bail!("Too many jump hosts in a row. Check for a loop") }
+    // Two servers that jump through each other would wait on each other's lock for ever.
+    let (mut seen, mut next) = (vec![host.id.clone()], host.jump.clone()); while !next.is_empty() && !next.contains(',') && seen.len() < 8 { let j = jump(core, &next)?; if seen.contains(&j.id) { bail!("These servers use each other as jump host. Change the jump host of {}", j.name) } seen.push(j.id); next = j.jump }
     let text = std::fs::read_to_string(known_path(core)).unwrap_or_default(); let mut pref = Preferred::DEFAULT.clone(); pref.key = hostkeys::prefer(&text, &host.addr, host.port, pref.key.to_vec()).into();
     let cfg = Arc::new(client::Config { nodelay: true, preferred: pref, keepalive_interval: Some(Duration::from_secs(20)), keepalive_max: 3, ..Default::default() });
     let (forwards, why): (Forwards, Arc<Mutex<Option<String>>>) = Default::default(); let hd = Handler { core: Arc::downgrade(core), host: host.clone(), forwards: forwards.clone(), why: why.clone() };
@@ -147,7 +153,8 @@ async fn login(core: &Core, h: &mut client::Handle<Handler>, host: &Host) -> Res
     let u = host.user.clone(); let mut left = match h.authenticate_none(u.clone()).await? { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, .. } => remaining_methods };
     if has(&left, MethodKind::PublicKey) {
         let hash = h.best_supported_rsa_hash().await?.flatten(); let mut files = vec![]; if host.pasted { files.push((PathBuf::new(), true)) } else if !host.key.is_empty() { files.push((expand(core, &host.key), true)) }
-        if host.key.is_empty() && !host.pasted {
+        // A server given a password logs in with it, without trying keys first.
+        if host.key.is_empty() && !host.pasted && host.password.is_empty() {
             if let Ok(mut a) = AgentClient::connect_env().await { for i in a.request_identities().await.unwrap_or_default().into_iter().take(4) { let k = i.public_key().into_owned(); let hh = if matches!(k.algorithm(), Algorithm::Rsa { .. }) { hash } else { None }; if let Ok(r) = h.authenticate_publickey_with(u.clone(), k, hh, &mut a).await { match r { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, partial_success } => { left = remaining_methods; if partial_success { break } } } } } }
             for n in ["id_ed25519", "id_ecdsa", "id_rsa"] { let p = core.home.join(".ssh").join(n); if p.exists() { files.push((p, false)) } }
         }
@@ -161,24 +168,29 @@ async fn login(core: &Core, h: &mut client::Handle<Handler>, host: &Host) -> Res
             let hh = if matches!(k.algorithm(), Algorithm::Rsa { .. }) { hash } else { None };
             match h.authenticate_publickey(u.clone(), PrivateKeyWithHashAlg::new(Arc::new(k), hh)).await? { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, .. } => left = remaining_methods } }
     }
-    let slot = format!("{}:password", host.id); let mut saved = if has(&left, MethodKind::Password) || has(&left, MethodKind::KeyboardInteractive) { let t = lock(&core.typed).remove(&host.id); match t { Some(t) => Some(t), None => match secrets::get(slot.clone()).await { Some(p) => Some(p), None if !host.login.is_empty() => secrets::get(format!("login:{}:password", host.login)).await, None => None } } } else { None };
+    let mut saved = if has(&left, MethodKind::Password) || has(&left, MethodKind::KeyboardInteractive) { let t = lock(&core.typed).remove(&host.id); t.or_else(|| Some(host.password.clone()).filter(|p| !p.is_empty())) } else { None };
     for n in 0..4 {
-        let again = n > 0; let mut used = None; let mut keep = false;
+        let again = n > 0; let mut used: Option<String> = None; let mut keep = false;
         if has(&left, MethodKind::Password) {
-            let p = match saved.take() { Some(p) => p, None => { let Some(a) = core.ask(json!({"kind":"password","host":host.name,"user":u,"again":again})).await else { bail!("Cancelled") }; keep = a["save"] == true; s(&a, "text").into() } };
-            match h.authenticate_password(u.clone(), p.clone()).await? { AuthResult::Success => { if keep { let _ = secrets::set(slot.clone(), p.clone()).await; } return Ok(Some(p)) } AuthResult::Failure { remaining_methods, partial_success } => { if !partial_success && !keep && !again { secrets::delete(slot.clone()).await } left = remaining_methods } }
+            let p = match saved.take() { Some(p) => p, None => { let Some(a) = question(core, h, host, json!({"kind":"password","host":host.name,"id":host.id,"user":u,"again":again})).await? else { bail!("Cancelled") }; keep = a["save"] == true; s(&a, "text").into() } };
+            match h.authenticate_password(u.clone(), p.clone()).await? { AuthResult::Success => { if keep { core.remember(&host.id, &p) } return Ok(Some(p)) } AuthResult::Failure { remaining_methods, .. } => left = remaining_methods }
         } else if has(&left, MethodKind::KeyboardInteractive) {
             let mut r = h.authenticate_keyboard_interactive_start(u.clone(), None).await?;
             loop { match r {
-                Kbd::Success => { if keep && let Some(p) = &used { let _ = secrets::set(slot.clone(), String::clone(p)).await; } return Ok(used) }
+                Kbd::Success => { if keep && let Some(p) = &used { core.remember(&host.id, p) } return Ok(used) }
                 Kbd::Failure { remaining_methods, .. } => { left = remaining_methods; break }
                 Kbd::InfoRequest { name, instructions, prompts } => { let mut out = vec![];
-                    for q in &prompts { let pw = !q.echo && q.prompt.to_lowercase().contains("password"); let v = match saved.take().filter(|_| pw) { Some(p) => p, None => { let Some(a) = core.ask(json!({"kind":"code","host":host.name,"user":u,"title":name,"text":instructions,"prompt":q.prompt,"echo":q.echo,"again":again,"canSave":pw})).await else { bail!("Cancelled") }; keep |= pw && a["save"] == true; s(&a, "text").to_string() } }; if pw { used = Some(v.clone()) } out.push(v) }
+                    for q in &prompts { let pw = !q.echo && q.prompt.to_lowercase().contains("password"); let v = match saved.take().filter(|_| pw) { Some(p) => p, None => { let Some(a) = question(core, h, host, json!({"kind":"code","host":host.name,"id":host.id,"user":u,"title":name,"text":instructions,"prompt":q.prompt,"echo":q.echo,"again":again,"canSave":pw})).await? else { bail!("Cancelled") }; keep |= pw && a["save"] == true; s(&a, "text").to_string() } }; if pw { used = Some(v.clone()) } out.push(v) }
                     r = h.authenticate_keyboard_interactive_respond(out).await? } } }
         } else { bail!("{} did not accept any of your keys for {u}. Choose the right key or user in the server settings", host.name) }
         if h.is_closed() { break }
     }
     bail!("{} refused the login for {u}", host.name)
+}
+
+/// A login question, dropped with a message when the server stops waiting for the answer.
+async fn question(core: &Core, h: &client::Handle<Handler>, host: &Host, v: serde_json::Value) -> Result<Option<serde_json::Value>> {
+    core.ask_while(v, || h.is_closed()).await.map_err(|_| anyhow!("{} closed the connection while waiting for the answer. Connect again", host.name))
 }
 
 /// Runs one command and returns its output and exit code.
@@ -195,7 +207,7 @@ impl Conn {
         let slot = format!("{}:sudo", self.host.id);
         if again { *lock(&self.sudo) = None; secrets::delete(slot.clone()).await }
         if let Some(p) = lock(&self.sudo).clone() { return Some(p) } if !again && let Some(p) = secrets::get(slot.clone()).await { *lock(&self.sudo) = Some(p.clone()); return Some(p) }
-        if !again && !self.host.login.is_empty() && let Some(p) = secrets::get(format!("login:{}:password", self.host.login)).await { *lock(&self.sudo) = Some(p.clone()); return Some(p) }
+        if !again && !self.host.password.is_empty() { *lock(&self.sudo) = Some(self.host.password.clone()); return Some(self.host.password.clone()) }
         let a = core.ask(json!({"kind":"sudo","host":self.host.name,"user":self.host.user,"again":again})).await?; let p = s(&a, "text").to_string(); if a["save"] == true { let _ = secrets::set(slot, p.clone()).await; } *lock(&self.sudo) = Some(p.clone()); Some(p)
     }
     /// Starts a command as root through "sudo su". Returns the channel once the command runs. One retry after a wrong password.
@@ -218,7 +230,7 @@ fn watch(core: Arc<Core>, c: Weak<Conn>) {
         let Some(k) = c.upgrade() else { return }; let id = k.host.id.clone(); let ch = k.h.channel_open_session().await; let mut buf = String::new();
         let mut ch = match ch { Ok(ch) => { let _ = ch.exec(true, FIGURES).await; Some(ch) } Err(_) => None }; drop(k); let mut last = Instant::now() - Duration::from_secs(9);
         loop {
-            if last.elapsed() > Duration::from_secs(3) { last = Instant::now(); let Some(k) = c.upgrade() else { return }; if k.h.is_closed() { core.event(json!({"ev":"down","host":id})); drop(k); crate::term::lost(&core, &id); return } if Arc::strong_count(&k) == 1 { return } let t = Instant::now(); if tokio::time::timeout(Duration::from_secs(10), k.h.send_ping()).await.is_ok_and(|r| r.is_ok()) { core.event(json!({"ev":"ping","host":id,"ms":t.elapsed().as_millis() as u64})) } }
+            if last.elapsed() > Duration::from_secs(3) { last = Instant::now(); let Some(k) = c.upgrade() else { return }; if k.h.is_closed() { core.event(json!({"ev":"down","host":id})); drop(k); crate::term::lost(&core, &id); crate::tunnels::lost(&core, &id).await; return } if Arc::strong_count(&k) == 1 { return } let t = Instant::now(); if tokio::time::timeout(Duration::from_secs(10), k.h.send_ping()).await.is_ok_and(|r| r.is_ok()) { core.event(json!({"ev":"ping","host":id,"ms":t.elapsed().as_millis() as u64})) } }
             match &mut ch { Some(x) => match tokio::time::timeout(Duration::from_secs(4), x.wait()).await { Ok(Some(ChannelMsg::Data { data })) => { buf += &String::from_utf8_lossy(&data); while let Some(i) = buf.find("E\n") { core.event(json!({"ev":"figures","host":id,"text":buf[..i]})); buf.drain(..i + 2); } if buf.len() > 8192 { buf.clear() } } Ok(None) => ch = None, _ => {} }, None => tokio::time::sleep(Duration::from_secs(3)).await }
         }
     });

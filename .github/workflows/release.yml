@@ -13,6 +13,19 @@ jobs:
       - name: Tag must match the version in Cargo.toml
         run: test "v$(awk -F'"' '/^version/{print $2; exit}' src-tauri/Cargo.toml)" = "$GITHUB_REF_NAME"
       - run: bash build.sh
-      - run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "Hatch $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+      - name: Release notes, install steps and this version's changes
+        run: |
+          {
+            echo "## Install"
+            echo "For Apple Silicon Macs (M1 or newer), macOS 13 or later."
+            echo
+            echo "1. Download the .dmg below, open it and drag Hatch to Applications."
+            echo "2. Open Hatch once. macOS blocks it because it is not notarized by Apple."
+            echo "3. Open System Settings > Privacy & Security, scroll down and choose Open Anyway."
+            echo
+            echo "## Changes"
+            awk -v v="## ${GITHUB_REF_NAME#v}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md
+          } > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "Hatch $GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

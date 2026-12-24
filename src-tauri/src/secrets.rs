@@ -24,6 +24,7 @@ mod imp {
         }
     }
     pub fn lock() { OPEN.store(false, Relaxed) }
+    pub fn held(_: &str) -> bool { true } // Keychain keeps them, and asking it would bring up Touch ID
     pub fn get(k: &str) -> Result<Option<String>> {
         let v = match keyring::Entry::new(SERVICE, k)?.get_password() { Ok(v) => v, Err(keyring::Error::NoEntry) => return Ok(None), Err(e) => bail!("Keychain: {e}") };
         if !OPEN.load(Relaxed) { if !touch_id() { return Ok(None) } OPEN.store(true, Relaxed) }
@@ -40,12 +41,13 @@ mod imp {
     use std::{collections::HashMap, sync::Mutex};
     static M: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
     pub fn lock() {}
+    pub fn held(k: &str) -> bool { M.lock().unwrap().get_or_insert_default().contains_key(k) }
     pub fn get(k: &str) -> Result<Option<String>> { if k.contains('\0') { bail!("bad key") } Ok(M.lock().unwrap().get_or_insert_default().get(k).cloned()) }
     pub fn set(k: &str, v: &str) -> Result<()> { M.lock().unwrap().get_or_insert_default().insert(k.into(), v.into()); Ok(()) }
     pub fn delete(k: &str) { M.lock().unwrap().get_or_insert_default().remove(k); }
 }
 
-pub use imp::lock;
+pub use imp::{held, lock};
 async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> { Ok(tokio::task::spawn_blocking(f).await?) }
 pub async fn get(k: String) -> Option<String> { off(move || imp::get(&k)).await.ok().and_then(|r| r.ok()).flatten() }
 pub async fn set(k: String, v: String) -> Result<()> { off(move || imp::set(&k, &v)).await? }

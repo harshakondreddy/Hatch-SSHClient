@@ -31,9 +31,11 @@ async fn flush(core: &Core, id: u32, credit: &Semaphore, b: &mut Vec<u8>) { if b
 fn ended(core: &Core, id: u32, code: Option<u32>, lost: bool) { core.event(json!({"ev":"ended","id":id,"code":code,"lost":lost})) }
 
 /// What bash runs at login: report the folder and user before every prompt, and know how to become root.
+/// A typed `sudo su` goes the same way, so the root shell reports too. Its password is typed by hand: we only
+/// fill one in after we were asked for root.
 fn hello(ask: &str) -> String {
     let hook = r#"printf "\033]7;file://%s@h%s\007" "$EUID" "$PWD""#;
-    format!("export PROMPT_COMMAND={}; export SC_ASK={}; become_root() {{ [ $EUID = 0 ] && return; sudo -p \"$SC_ASK\" su --session-command \"export PROMPT_COMMAND=$(printf %q \"$PROMPT_COMMAND\"); exec bash\"; }}; export -f become_root; export HISTIGNORE=\"${{HISTIGNORE:+$HISTIGNORE:}} become_root\"; [ -e ~/.hushlogin ] || cat /run/motd.dynamic /etc/motd 2>/dev/null; exec -l bash", quote(hook), quote(ask))
+    format!("export PROMPT_COMMAND={}; export SC_ASK={}; become_root() {{ [ $EUID = 0 ] && return; sudo -p \"$SC_ASK\" su --session-command \"export PROMPT_COMMAND=$(printf %q \"$PROMPT_COMMAND\"); exec bash\"; }}; export -f become_root; sudo() {{ if [ -t 0 ] && [ -t 1 ] && {{ [ \"$*\" = su ] || [ \"$*\" = \"su -\" ]; }}; then command sudo \"$@\" --session-command \"export PROMPT_COMMAND=$(printf %q \"$PROMPT_COMMAND\"); exec bash\"; else command sudo \"$@\"; fi; }}; export -f sudo; export HISTIGNORE=\"${{HISTIGNORE:+$HISTIGNORE:}} become_root\"; [ -e ~/.hushlogin ] || cat /run/motd.dynamic /etc/motd 2>/dev/null; exec -l bash", quote(hook), quote(ask))
 }
 
 /// A session for files only: no terminal, the same shared connection.

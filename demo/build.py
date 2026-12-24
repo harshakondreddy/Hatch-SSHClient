@@ -2,7 +2,7 @@
 import os, shutil
 H=os.path.dirname(os.path.abspath(__file__)); U=H+'/../ui/'; L=H+'/site/'; os.makedirs(L,exist_ok=True)
 for f in('api.js','session.js','sim.js','extra.js'): shutil.copy(H+'/'+f,L+f)
-for f in('app.js','layout.js','scroll.js','highlight.js'): shutil.copy(U+f,L+f)
+for f in('app.js','layout.js','scroll.js','highlight.js','editor.js'): shutil.copy(U+f,L+f)
 h=open(U+'index.html').read()
 def q(o,n):
     global h

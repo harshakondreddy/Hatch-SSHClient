@@ -2,11 +2,11 @@
 
 A compact SSH client for the Mac: terminals, draggable splits, files as you or as root, tunnels, snippets and your own highlight words.
 
-For Apple Silicon Macs, macOS 13 or later. No cloud, no accounts. Formerly called SSHClient; the code and data folder keep that name.
+For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Intel Macs, Windows or Linux. No cloud, no accounts. Formerly called SSHClient; the code and data folder keep that name.
 
 ## Install
 
-1. Download `Hatch-<version>.dmg` from [Releases](https://github.com/harshakondreddy/Hatch/releases/latest).
+1. Download `Hatch-<version>.dmg` from [Releases](https://github.com/harshakondreddy/Hatch-SSHClient/releases/latest).
 2. Open it and drag Hatch to Applications.
 3. The app is not notarized by Apple, so the first start is blocked. Open System Settings > Privacy & Security and choose Open Anyway.
 
@@ -19,14 +19,15 @@ It installs Rust in your home folder if needed, builds the app, puts it in Appli
 ## Release a new version
 
 1. Change `version` in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, and add a line to `CHANGELOG.md`.
-2. Commit, then tag and push: `git tag v0.2.1 && git push origin main v0.2.1`
+2. Commit, then tag and push: `git tag v0.3.0 && git push origin main v0.3.0`
 
 GitHub builds the installer and adds it to Releases. It is not notarized by Apple, so on another Mac the first start needs System Settings > Privacy & Security > Open Anyway.
 
 ## Where your data is
 
-- Servers, logins (names only), snippets, words, tunnels and settings: `~/Library/Application Support/SSHClient/hosts.xlsx`
-- Passwords and pasted keys: kept in memory until you quit. Never written to a file. To save them in Keychain, build with the `keychain` feature
+- Servers, logins, saved passwords, snippets, words, tunnels and settings: `~/Library/Application Support/SSHClient/hosts.xlsx`
+- Saved passwords are plain text in that spreadsheet (mode 0600). Anyone who gets the file can read them, so do not share or sync it
+- Pasted keys and passphrases: kept in memory until you quit, never written to a file
 - Server identities: `~/.ssh/known_hosts`, shared with the normal ssh command
 
 ## Code

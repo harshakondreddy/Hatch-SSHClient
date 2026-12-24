@@ -1,11 +1,68 @@
 # Changes
 
+## 0.3.0
+
+- **Passwords are now saved in the spreadsheet**, as plain text, in a file only your user can read. Pasted keys and passphrases are still kept only until you quit
+- Server form: the jump host switch is at the top and its section shows only when on. Log in with a password, an SSH key file, a saved login, or be asked
+- Type `user@host` or `ssh -p 2222 user@host` in the search box to connect without saving
+- Login, jump host, startup commands and welcome text for all servers moved from Settings to **Defaults** on the Servers screen
+- Bigger top bar buttons, a close button on every tab, the Servers icon centered
+- Terminal colors work in light mode too. New: Matrix, Forest, Paper, Solarized, Sepia
+- A see-through switch for the whole window: top bar, terminal, file lists and screens
+- With Comfortable spacing, the top bar icons show their names
+- Fixed: a stray thin line under each server group in light mode
+- Fixed: the Defaults window put its help text one word per line, under the command boxes
+- Fixed: a narrow file side bar shows access as three digits, so names are not cut
+- Fixed: a disconnected tab no longer shows a greyed-out file toolbar
+- Fixed: the password question closes when the server stops waiting, and the terminal says why
+- Fixed: Duplicate keeps the saved password
+- Fixed: with many tabs the top bar no longer piles up. Buttons stay put, tabs scroll, and a tab count lists them all
+- The file side bar uses the terminal's colors
+- File editor: colors for YAML, JSON, shell, config and log files, line numbers, and Cmd+F
+- After a drop, one Enter reconnects every lost terminal of that server
+- Terminals of one server are numbered, and a split tab is framed as one
+- Fixed: no empty file panel is left after a disconnect
+- Files sits at the right of the top bar and its side bar opens on the right; the SFTP button shows only on the Servers screen
+- A split shows as one marked tab; dividers are one thin line; the Servers pull-out list shows user and address
+- Terminal and Appearance settings are one page; five terminal color schemes remain
+- Saved highlight words can change style, capitals and whole word; the preview shows each control
+- Fixed: CPU, memory and disk stay in the top bar when it is crowded
+- Fixed: the editor marks the match while you type in Find
+- Fixed: in narrow windows a split tab is no longer cut off, and dialogs open at their title
+- When split panes would be too small to read, the current one is shown alone and the pane count lists the rest
+- A `sudo su` you type yourself now shows as root and the file side bar follows it (you still type that password)
+- Fixed: long folders scroll; shortcuts wait while a dialog is open; names sort f1, f2, f10; a very narrow side bar keeps the names; a cancelled login leaves no empty panel
+- Fixed (safety): typing on the Servers screen, in Settings or over a dialog no longer reaches the terminal behind it
+- Fixed: the file side bar is readable with any terminal colors in either theme; server search finds user names
+- Snippets can be edited, hold several lines and ask before deleting
+- A server whose saved login was deleted says so; Edit server has a Delete button
+- Fixed: a dropped copy is explained in plain words; the Servers button opens the list from any page; Escape no longer leaves full screen; no empty gap in the full screen bar; numbered tabs keep their number
+- Fixed: no strip is left where the file side bar was after a failed login; the window buttons no longer cover Servers after leaving full screen; Cmd-T puts the cursor in the search box
+- Split right is now ⌘\ and Split down ⇧⌘\, because macOS can take ⌘D for Show Desktop
+- Run on many has Select all, None and a group picker; Return saves a server and a click outside keeps the form
+- Fixed: the default jump host applies to servers saved through the form; Ask me forgets the held password; a cut upload names the half file and removes it later
+- Uploads, downloads and copies can be cancelled, and show how much is done and how fast
+- The window reopens at the size and place you left it
+- Terminal Find is a small box at the top right with a match count
+- Fixed: the top bar gives way only when it is truly full; narrow windows no longer cut labels, paths or the Servers header
+- Fixed: Settings no longer jumps to the top on a choice; see-through switches without a flash; top bar highlights are centred
+- A grayer light theme, tinted highlights on light backgrounds, Compact and Comfortable apply to lists, menus and forms
+- Settings > Terminal: font, cursor, and what the top bar shows
+- File lists show sizes with units and who may read, write and run
+
 ## 0.2.1
 
 - New design: a solid 38 px toolbar, the terminal edge to edge, one size scale. No window glass
 - Fixed: with Keychain off, "Save in Keychain" came back after anything was saved
 - Fixed: a file dropped from Finder goes to the split it is dropped on. Uploading over a file keeps its owner when you are root, and a symlink stays a link. The file selection clears when the folder changes
-- Tested on Linux against real SSH servers. The Mac window itself has not been checked yet
+- Fixed: after a restart a saved login no longer says it has a password or pasted key that is gone
+- Fixed: a drop on the Servers screen or Settings uploads nothing
+- Fixed: a remote tunnel is shown as off when its connection drops
+- Fixed: transfers use their own temporary name and remove it when they break
+- Fixed: two servers set as each other's jump host show a message instead of hanging
+- Fixed: splitting stops before a pane gets too small to use
+- A little more space between the window buttons and the Servers icon
+- Tested on Linux against real SSH servers, and partly in the app on the Mac: see `docs/STATUS.md`
 
 ## 0.2.0
 
