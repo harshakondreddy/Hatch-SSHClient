@@ -1,5 +1,20 @@
 # Changes
 
+## 0.4.0
+
+- New design from the demo: many servers at once, group settings, snippets with `{fill in}`, type in all terminals
+- **Kubernetes** screen, read only: kubectl on a server, or on this Mac with a kubeconfig file or pasted text. A pasted kubeconfig is never written to a file
+- **Session logs**, on by default, kept 2 or 5 days, at most 50 MB. They hold what the server prints
+- Environment variables and SSH agent forwarding, per server or group
+- **Telnet** servers, and files over **SCP** for servers without SFTP
+- New SSH key (ED25519 or RSA 4096) in `~/.ssh`; save a terminal's output to Downloads
+- Fixed: an edited server kept connecting to the old address or user; deleting in SCP mode could remove the wrong folder; a full disk could lose the file being saved
+- Fixed: right-click paste pasted the selected text instead of the clipboard; sessions ended by the server now stay on screen
+- Fixed: Kubernetes Describe, Logs and YAML; users limited to one namespace
+- Fixed: Escape in Find or the path box no longer reaches the server; the server search starts empty; no quick connect for a saved name
+- Fixed: pod terminals are named after the pod and no longer show the setup line; Telnet shows only its own settings; two-line snippets read correctly; native menus follow the theme
+- Fixed: the Import list shows which servers go through a jump host
+
 ## 0.3.0
 
 - **Passwords are now saved in the spreadsheet**, as plain text, in a file only your user can read. Pasted keys and passphrases are still kept only until you quit

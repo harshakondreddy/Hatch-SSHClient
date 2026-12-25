@@ -48,7 +48,10 @@ try:
         g.click(f'#lb [data-l={k}]')
     def srow(n): return g.locator('.srv').filter(has=g.locator(f'b:text-is("{n}")')).first
     def host(n): srv(); srow(n).dblclick()
-    def tab(n): g.locator('.tab,.nm').filter(has_text=n).first.click()
+    def mac(): host('This Mac')   # This Mac is a row in Servers, not a top bar button
+    def tab(n):
+        g.locator('.tab,.nm').filter(has_text=n).first.click()
+        g.is_visible('#pop') and g.keyboard.press('Escape')   # the current split tab opens a map of its panes
     def files(on=True):
         if g.is_visible('#fp')!=on: g.click('#tools [data-t=dir]')
     def become(): g.locator('.pane.on .tt').click(); until(lambda:g.evaluate('()=>ui.active.ready===true')); g.keyboard.type('sudo su'); g.keyboard.press('Enter')
@@ -101,7 +104,7 @@ try:
     # tunnels
     back=http.server.ThreadingHTTPServer(('127.0.0.1',2395),functools.partial(Q,directory=str(T/'up'))); threading.Thread(target=back.serve_forever,daemon=True).start()
     srv('tunnel'); 
-    def tun(kind,port,to=''): g.select_option('#tk',kind); g.select_option('#th',label='k8s-master-1'); g.fill('#ta',port); to and g.fill('#tb2',to); g.click('#lb #ok'); until(lambda:'up' in g.inner_text('#toast')); time.sleep(.3)
+    def tun(kind,port,to=''): g.select_option('#tk',kind); g.select_option('#th',label='k8s-master-1'); g.fill('#ta',port); to and g.fill('#tb2',to); g.click('#tadd'); until(lambda:'up' in g.inner_text('#toast')); time.sleep(.3)
     tun('Local','2394','127.0.0.1:2395'); ok('local tunnel','x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2394/a/').stdout); tun('SOCKS','2393'); ok('SOCKS tunnel','x.bin' in sh('curl -s --noproxy "" --socks5-hostname 127.0.0.1:2393 http://127.0.0.1:2395/a/').stdout); tun('Remote','2390','127.0.0.1:2395'); ok('remote tunnel','x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2390/a/').stdout); g.screenshot(path=str(shots/'5-tunnels.png'))
     g.click('#lb input[data-i="0"]'); ok('tunnel off closes the port',until(lambda:sh('curl -s --noproxy "*" http://127.0.0.1:2394/').returncode==7)); g.keyboard.press('Escape')
     # many
@@ -110,7 +113,7 @@ try:
     for x in ('k8s-master-1','free'): g.check(f'.picks label:has-text("{x}") input')
     g.check('#mr0'); g.click('#sheet #ok'); ok('run on many servers as root',until(lambda:g.inner_text('#mr').count('root')==2)); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
     # local terminal
-    g.click('#left [data-t=mac]'); until(lambda:g.evaluate('()=>ui.active.live')); ent('cd /etc; echo local-$((1+1))'); ok('local terminal',see('local-2')); ok('local files follow',until(lambda:g.input_value('#pi').endswith('/etc')))
+    mac(); until(lambda:g.evaluate('()=>ui.active.live')); ent('cd /etc; echo local-$((1+1))'); ok('local terminal',see('local-2')); ok('local files follow',until(lambda:g.input_value('#pi').endswith('/etc')))
     # lost and changed
     tab('free'); time.sleep(.3); sh("pkill -KILL -f 'sshd.*scfree'"); ok('lost connection is reported',see('connection was lost')); g.keyboard.press('Enter'); ok('Enter connects again',see('root@') and until(lambda:g.evaluate('()=>ui.active.live')))
     stop(2391); sshd(2391,'host2'); sh("pkill -KILL -f 'sshd.*scfree'"); see('connection was lost'); time.sleep(.3); g.keyboard.press('Enter'); ok('changed identity stops with a warning',until(lambda:'identity of' in g.inner_text('#sheet'))); g.click('#sheet [data-shut]'); ok('not connected without your OK',see('identity changed')); g.keyboard.press('Enter'); until(lambda:g.is_visible('#ok') and 'Replace' in g.inner_text('#ok')); g.click('#ok'); ok('replacing the saved key connects',until(lambda:g.evaluate('()=>ui.active.live')) and (home/'.ssh/known_hosts').read_text().count(':2391 ')==1)

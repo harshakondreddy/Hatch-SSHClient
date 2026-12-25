@@ -1,5 +1,28 @@
 # Test status, version 0.2.1
 
+## December 24, 2026: every feature checked by hand on the Mac
+
+Results are in `docs/MAC-CHECK.md` (kept local). Found and fixed there; all nine test suites then passed (Linux test machine) and the build was installed. Not checked: Touch ID, sleep and wake, trackpad feel, a real cluster, real servers. Not committed.
+
+## December 24, 2026: pre-release round
+
+- Test VM: ui 68, cases 85, new 133, fixes 12, core 86, demo 13, layout 8, every 2, review 19, no failures.
+- Checked on the Mac: connect, Cmd+V, Cmd+C, right-click paste, right-click Download, drag from Finder to the file side bar, find, text size, split, close, search, Settings.
+- Not checked on the Mac: the SFTP screen drag and drop, typing a sudo password, sleep and wake, Touch ID (Keychain is off), a real Kubernetes cluster, real servers behind a jump host.
+
+## New design and new features, December 24, 2026 (not released, not installed)
+
+The Mac app now has the core behind everything the approved demo does: Telnet, file transfer without SFTP, group settings, environment variables, agent forwarding, session logs, Kubernetes (read only), SSH key making, saved output and clipboard paste. Release build and `cargo test` (4 of 4) pass on the Mac. Built with `CI=1 bash build.sh`; the installed app was left alone.
+
+In the Linux VM against real SSH servers: `ui` 68, `cases` 85, `new` 133, `fixes` 12, `core` 86 and `demo` 13 checks, all passing. `layout` 7 of 8, `every` (presses each control) passes on the screens rerun after its two fixes.
+
+Open:
+- `layout` at 640 wide: the split tab is cut off with the file side bar open and many tabs, and three font sample buttons on Appearance overflow. Left as designed.
+- File transfer without SFTP moves files with shell commands, not the `scp` program.
+- A pasted kubeconfig cannot be used to open a shell in a pod or follow logs.
+- There is no This Mac button in the top bar; it is a row under Servers, as in the demo. The themes are the demo's four.
+- Not tried in the native window: everything above.
+
 Update, December 22, 2026, after the rename to Hatch: `ui.py` 68 of 68 and `cases.py` 83 of 83 pass again on Linux. Hatch builds on the Mac.
 
 As of December 22, 2026, 22:00. IDs match the Test cases part of `PLAN.md`; IDs starting with A, and N6, F8, F9, F10, were added later in `tests/cases.py` (F7 means something else there: the SFTP screen).

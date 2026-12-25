@@ -14,12 +14,15 @@ const map = (t, f) => t.kids ? {...t, kids: t.kids.map(c => map(c, f))} : f(t);
 export function add(t, at, side, id) {
   if (!t) return pane(id);
   const dir = side === 'left' || side === 'right' ? 'row' : 'col', first = side === 'left' || side === 'top';
-  const wrap = (x, r = .5) => ({dir, kids: first ? [pane(id), x] : [x, pane(id)], size: first ? [r, 1 - r] : [1 - r, r]});
+  const n = typeof id === 'object' ? id : pane(id), wrap = (x, r = .5) => ({dir, kids: first ? [n, x] : [x, n], size: first ? [r, 1 - r] : [1 - r, r]});
   return fix(at == null ? wrap(t, 1 / 3) : map(t, p => p.id === at ? wrap(p) : p));
 }
 export const close = (t, id) => t && fix(map(t, p => p.id === id ? null : p));
 export const swap = (t, a, b) => map(t, p => p.id === a ? pane(b) : p.id === b ? pane(a) : p);
 export function move(t, id, at, side) { if (id === at) return t; if (side === 'center') return swap(t, id, at); const rest = close(t, id); return rest ? add(rest, at, side, id) : t }
+// Equal shares after a pane opens or closes. A part counts as many shares as panes it holds side by side.
+const span = (t, dir) => !t.kids ? 1 : t.dir === dir ? t.kids.reduce((a, c) => a + span(c, dir), 0) : Math.max(...t.kids.map(c => span(c, dir)));
+export const even = t => { if (!t?.kids) return t; const n = t.kids.map(c => span(c, t.dir)), sum = n.reduce((a, b) => a + b); return {...t, kids: t.kids.map(even), size: n.map(x => x / sum)} };
 // Pixel positions. gap = space between panes, which is also the bar you drag.
 export function place(t, x, y, w, h, gap = 6, path = [], out = {panes: {}, bars: []}) {
   if (!t) return out; if (!t.kids) { out.panes[t.id] = {x, y, w, h}; return out }

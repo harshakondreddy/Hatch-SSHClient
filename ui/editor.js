@@ -24,30 +24,41 @@ function color(line, type) {
 
 export function editor(ta, name) {
   const box = document.createElement('div'); box.className = 'ed';
-  box.innerHTML = '<div class="edfind" hidden><input class="field" aria-label="Find in this file" placeholder="Find" spellcheck="false" autocapitalize="off" autocorrect="off"><small></small></div><div class="edbody"><pre class="edno" aria-hidden="true"></pre><div class="edtext"><pre class="edhl" aria-hidden="true"></pre><pre class="edmark" aria-hidden="true" hidden></pre></div></div><small class="ednote" hidden></small>';
-  ta.before(box); const [bar, body, note] = box.children, [no, area] = body.children, [hl, mark] = area.children; area.append(ta); ta.wrap = 'off';
+  box.innerHTML = '<div class="edfind"><input class="field" aria-label="Find in this file" placeholder="Find" spellcheck="false" autocapitalize="off" autocorrect="off"><small></small><button type="button" class="btn" data-f="up">Previous</button><button type="button" class="btn" data-f="down">Next</button><input class="field" data-r aria-label="Replace with" placeholder="Replace with" spellcheck="false" autocapitalize="off" autocorrect="off"><button type="button" class="btn" data-f="one">Replace</button><button type="button" class="btn" data-f="all">Replace all</button></div><div class="edbody"><pre class="edno" aria-hidden="true"></pre><div class="edtext"><pre class="edhl" aria-hidden="true"></pre><pre class="edmark" aria-hidden="true" hidden></pre></div></div><small class="ednote" hidden></small><div class="edbar"><span></span><span></span><span></span><span style="flex:1"></span><label>Go to line <input class="field" data-g inputmode="numeric" aria-label="Go to line"></label></div>';
+  ta.before(box); const [bar, body, note, status] = box.children, [no, area] = body.children, [hl, mark] = area.children; area.append(ta); ta.wrap = 'off';
   let found = null;
-  const type = typeOf(name), q = bar.firstChild, count = bar.lastChild; let lines = [''], long = false, due = 0;
+  const type = typeOf(name), q = bar.firstChild, count = bar.querySelector('small'), rep = bar.querySelector('[data-r]'), jump = status.querySelector('[data-g]'); let lines = [''], long = false, due = 0;
   const paint = () => { due = 0; const first = Math.floor(ta.scrollTop / LINE), n = Math.ceil((ta.clientHeight || 400) / LINE) + 2, shown = lines.slice(first, first + n), y = first * LINE - ta.scrollTop;
     no.textContent = shown.map((_, k) => first + k + 1).join('\n'); no.style.transform = `translateY(${y}px)`;
     if (!long && type) { hl.innerHTML = shown.map(l => color(l, type)).join('\n'); hl.style.transform = `translate(${-ta.scrollLeft}px,${y}px)` }
     mark.hidden = !found; if (found) mark.style.transform = `translate(${-ta.scrollLeft}px,${found.line * LINE - ta.scrollTop}px)` };
   const unmark = () => { found = null; mark.hidden = true };
   const soon = () => { due ||= requestAnimationFrame(paint) };
+  const where = () => { const before = ta.value.slice(0, ta.selectionStart).split('\n'), [pos, size, kind] = status.children; pos.textContent = `Line ${before.length}, column ${before.at(-1).length + 1}`; size.textContent = `${lines.length} lines · ${new Blob([ta.value]).size} bytes`; kind.textContent = ({yaml: 'YAML', json: 'JSON', sh: 'Shell', conf: 'Config', log: 'Log'})[type] ?? 'Plain text' };
   const read = () => { lines = ta.value.split('\n'); long = lines.some(l => l.length > LONG); box.classList.toggle('color', !!type && !long); no.style.width = `${String(lines.length).length + 2}ch`;
-    note.hidden = !(long && type); note.textContent = 'Colors are off: this file has very long lines.'; soon() };
-  ta.addEventListener('input', () => { unmark(); read() }); ta.addEventListener('pointerdown', unmark); ta.addEventListener('scroll', soon);
+    note.hidden = !(long && type); note.textContent = 'Colors are off: this file has very long lines.'; where(); soon() };
+  ta.addEventListener('input', () => { unmark(); read() }); ta.addEventListener('pointerdown', unmark); ta.addEventListener('scroll', soon); for (const ev of ['keyup', 'pointerup', 'select', 'focus']) ta.addEventListener(ev, where);
+  jump.addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); e.stopPropagation(); const n = Math.max(1, Math.min(lines.length, +jump.value || 1)), at = lines.slice(0, n - 1).reduce((t, l) => t + l.length + 1, 0); ta.focus(); ta.setSelectionRange(at, at + lines[n - 1].length); ta.scrollTop = Math.max(0, (n - 4) * LINE); where(); soon() });
   // Find: Return goes to the next match, Shift+Return to the one before.
   const seek = back => { const w = q.value.toLowerCase(), t = ta.value.toLowerCase(); unmark(); if (!w) return count.textContent = '';
     let at = back ? t.lastIndexOf(w, ta.selectionStart - 1) : t.indexOf(w, ta.selectionEnd); if (at < 0 || back && ta.selectionStart === 0) at = back ? t.lastIndexOf(w) : t.indexOf(w);
-    let all = 0, n = 0; for (let i = t.indexOf(w); i >= 0 && all < 9999; i = t.indexOf(w, i + w.length)) { all++; if (i <= at) n = all }
+    let all = 0, n = 0; for (let i = t.indexOf(w); i >= 0 && all < 1e6; i = t.indexOf(w, i + w.length)) { all++; if (i <= at) n = all }
     count.textContent = at < 0 ? 'Not found' : `${n} of ${all}`; if (at < 0) return;
     ta.setSelectionRange(at, at + w.length); const before = t.slice(0, at).split('\n'), col = before.at(-1).length;
     found = {line: before.length - 1}; mark.hidden = false; const from = at - col; mark.innerHTML = `${esc(ta.value.slice(from, at))}<mark>${esc(ta.value.substr(at, w.length))}</mark>`;
     ta.scrollTop = Math.max(0, (before.length - 4) * LINE); ta.scrollLeft = Math.max(0, mark.lastChild.offsetLeft - ta.clientWidth / 2); soon() };
-  const open = () => { bar.hidden = false; q.focus(); q.select() };
+  const open = () => { q.focus(); q.select() };
+  // Replace keeps Undo working, so it goes through the same path as typing.
+  const put = t => { ta.focus(); document.execCommand('insertText', false, t) };
+  // The browser's own insert takes minutes on a large text, so a large one is swapped in, with its own Undo.
+  let undo = null; const swap = t => { if (t.length < 20000) return put(t); undo = [ta.value, t]; ta.value = t; ta.dispatchEvent(new Event('input')) };
+  ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === 'z' && undo && ta.value === undo[1]) { e.preventDefault(); ta.value = undo[0]; undo = null; ta.dispatchEvent(new Event('input')) } });
+  bar.addEventListener('click', e => { const f = e.target.dataset.f, w = q.value; if (!f) return; if (f === 'up') return seek(true); if (f === 'down') return seek(false); if (!w) return q.focus();
+    if (ta.readOnly) return; if (f === 'one') { if (ta.value.slice(ta.selectionStart, ta.selectionEnd).toLowerCase() === w.toLowerCase()) put(rep.value); return seek(false) }
+    const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), n = (ta.value.match(re) ?? []).length; if (!n) return count.textContent = 'Not found'; const next = ta.value.replace(re, () => rep.value); ta.focus(); ta.select(); swap(next); ta.setSelectionRange(0, 0); ta.scrollTop = 0; unmark(); read(); count.textContent = `${n} replaced` });
+  rep.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); bar.querySelector('[data-f=one]').click() } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ta.focus() } });
   q.addEventListener('input', () => { ta.setSelectionRange(0, 0); seek() });
-  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); seek(e.shiftKey) } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bar.hidden = true; unmark(); ta.focus() } });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); seek(e.shiftKey) } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); unmark(); ta.focus() } });
   box.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'f') { e.preventDefault(); e.stopPropagation(); open() } });
   read(); ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
   return {find: open, refresh: read};

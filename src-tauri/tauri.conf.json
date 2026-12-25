@@ -1,6 +1,6 @@
 {
   "productName": "Hatch",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "dev.harsha.sshclient",
   "build": { "frontendDist": "../ui" },
   "app": {

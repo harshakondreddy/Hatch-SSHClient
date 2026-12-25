@@ -7,8 +7,10 @@ use rust_xlsxwriter::{Format, Workbook};
 use serde_json::{Map, Value as V};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, time::SystemTime};
 
-pub const SHEETS: [(&str, &[&str]); 6] = [
-    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login", "password"]),
+pub const SHEETS: [(&str, &[&str]); 8] = [
+    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login", "password", "env", "forward", "proto", "files"]),
+    ("Groups", &["id", "name", "login", "jump", "after", "env", "root", "forward", "prod"]),
+    ("Clusters", &["id", "name", "source", "host", "context", "config"]),
     ("Logins", &["id", "name", "user", "kind", "file", "pw", "phrase", "password"]),
     ("Snippets", &["id", "name", "command"]),
     ("Words", &["id", "text", "color", "style", "capitals", "whole", "on"]),
@@ -18,7 +20,7 @@ pub const SHEETS: [(&str, &[&str]); 6] = [
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Sheet { pub head: Vec<String>, pub rows: Rows, pub order: Vec<String> }
 pub type Book = BTreeMap<String, Sheet>;
-pub struct Store { pub path: PathBuf, book: Book, seen: Option<SystemTime> }
+pub struct Store { pub path: PathBuf, book: Book, seen: Option<SystemTime>, pub note: Option<String> }
 
 fn text(d: &Data) -> String { match d { Data::Empty => String::new(), Data::Float(f) if f.fract() == 0.0 => format!("{}", *f as i64), Data::Bool(b) => if *b { "yes".into() } else { String::new() }, o => o.to_string() } }
 pub fn new_id() -> String { crate::nonce()[..10].into() }
@@ -30,10 +32,16 @@ fn load(p: &Path) -> Result<Book> {
         let r = w.worksheet_range(&n)?;
         let mut it = r.rows().map(|r| r.iter().map(text).collect::<Vec<_>>());
         let mut s = Sheet { head: it.next().unwrap_or_default(), ..Default::default() };
-        for cells in it.filter(|r| r.iter().any(|c| !c.is_empty())) {
+        let all: Vec<Vec<String>> = it.filter(|r| r.iter().any(|c| !c.is_empty())).collect();
+        // A column typed by hand without a heading gets one, so a save does not drop it.
+        for i in 0..all.iter().map(Vec::len).max().unwrap_or(0) { if s.head.get(i).is_none_or(|h| h.is_empty()) && all.iter().any(|r| r.get(i).is_some_and(|c| !c.is_empty())) { while s.head.len() <= i { s.head.push(String::new()) } s.head[i] = format!("column {}", i + 1) } }
+        for cells in all {
             let mut row: Row = s.head.iter().cloned().zip(cells).filter(|(h, v)| !h.is_empty() && !v.is_empty()).collect();
             // A row typed by hand has no id yet. Two rows with the same id come from copy and paste.
-            let id = row.get("id").filter(|i| !i.is_empty() && !s.rows.contains_key(*i)).cloned().unwrap_or_else(new_id);
+            let id = row.get("id").filter(|i| !i.is_empty() && !s.rows.contains_key(*i)).cloned().unwrap_or_else(|| {
+                // Made from the row itself, so it is the same at every read until it is saved.
+                use std::hash::{Hash, Hasher}; let mut h = std::hash::DefaultHasher::new(); (&n, &row).hash(&mut h); let id = format!("h{:09x}", h.finish() >> 28);
+                if s.rows.contains_key(&id) { new_id() } else { id } });
             row.insert("id".into(), id.clone()); s.order.push(id.clone()); s.rows.insert(id, row);
         }
         book.insert(n, s);
@@ -62,16 +70,22 @@ fn stamp(p: &Path) -> Option<SystemTime> { fs::metadata(p).ok()?.modified().ok()
 impl Store {
     pub fn open(path: PathBuf) -> Result<Store> {
         if let Some(d) = path.parent() { fs::create_dir_all(d)?; }
-        let mut s = Store { path, book: Book::new(), seen: None };
-        s.refresh().or_else(|e| { // a damaged file is kept beside the backup we go back to
-            let b = s.path.with_extension("backup.xlsx"); if !b.exists() { return Err(e) }
-            fs::rename(&s.path, s.path.with_extension("damaged.xlsx"))?; fs::copy(&b, &s.path)?; s.refresh()
-        })?;
+        let mut s = Store { path, book: Book::new(), seen: None, note: None };
+        if let Err(e) = s.refresh() { // a damaged file is kept; we go back to the backup, or start empty
+            let (b, bad) = (s.path.with_extension("backup.xlsx"), s.path.with_extension("damaged.xlsx")); if !s.path.exists() { return Err(e) }
+            fs::rename(&s.path, &bad)?;
+            let back = b.exists() && fs::copy(&b, &s.path).is_ok() && s.refresh().is_ok();
+            if !back { let _ = fs::remove_file(&s.path); s.seen = None; s.refresh()?; }
+            s.note = Some(if back { "hosts.xlsx could not be read, so the last good copy was brought back. The other one is kept as hosts.damaged.xlsx" } else { "hosts.xlsx could not be read, so the list is empty. The file is kept as hosts.damaged.xlsx" }.into());
+        }
         Ok(s)
     }
     /// Reads the file again when someone else changed it. True when something is new.
     pub fn refresh(&mut self) -> Result<bool> {
         let now = stamp(&self.path); if now.is_some() && now == self.seen { return Ok(false) }
+        // Moved away or deleted while the app is open: keep what we have, and the next save writes it back.
+        if !self.path.exists() && !self.book.is_empty() { self.seen = None; return Ok(false) }
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; if self.path.exists() { let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600)); } }
         let mut b = if self.path.exists() { load(&self.path)? } else { Book::new() };
         for (n, cols) in SHEETS { let s = b.entry(n.into()).or_default(); for c in cols { if !s.head.iter().any(|h| h == c) { s.head.push(c.to_string()) } } }
         let new = b != self.book; self.book = b; self.seen = now; Ok(new)
@@ -88,13 +102,15 @@ impl Store {
                 // A duplicated server: the window never holds the password, so it is copied here. "password": "" means the copy logs in another way.
                 if let Some(from) = row.remove("from") && !row.contains_key("password") && let Some(p) = base.rows.get(&from).and_then(|r| r.get("password")) { row.insert("password".into(), p.clone()); } }
             row.retain(|_, v| !v.is_empty()); order.push(id.clone()); mine.insert(id, row); }
-        self.refresh()?; let s = self.book.get_mut(n).context("unknown sheet")?;
+        if mine.values().any(|r| r.values().any(|v| v.chars().count() > 32_000)) { anyhow::bail!("That text is too long to keep in the spreadsheet (32,000 characters at most)") }
+        self.refresh()?; let before = self.book.clone(); let s = self.book.get_mut(n).context("unknown sheet")?;
         let (mut all, _) = merge::merge(&base.rows, &mine, &s.rows);
         for i in &s.order { if !order.contains(i) { order.push(i.clone()) } }
         for i in all.keys() { if !order.contains(i) { order.push(i.clone()) } }
         for r in all.values_mut() { r.retain(|_, v| !v.is_empty()); }
         order.retain(|i| all.contains_key(i)); s.rows = all; s.order = order;
-        save(&self.path, &self.book)?; self.seen = stamp(&self.path); Ok(())
+        if let Err(e) = save(&self.path, &self.book) { self.book = before; return Err(e) }
+        self.seen = stamp(&self.path); Ok(())
     }
 }
 

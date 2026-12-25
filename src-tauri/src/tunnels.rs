@@ -20,11 +20,15 @@ pub async fn lost(core: &Core, host: &str) {
     for id in gone { t.remove(&id); core.event(json!({"ev":"tunnel","id":id,"error":"The tunnel stopped: the connection was lost"})) }
 }
 pub async fn set(core: &Arc<Core>, id: &str, on: bool) -> Result<V> {
+    // Every switch gets a number, so one that was still connecting knows it has been overtaken.
+    let turn = { let mut t = lock(&core.turns); let n = t.entry(id.to_string()).or_default(); *n += 1; *n };
     let old = core.tunnels.lock().await.remove(id); if let Some(r) = old { if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } if !on { ssh::release(core, &r.host).await } } if !on { return Ok(V::Null) }
     let row = lock(&core.store).rows("Tunnels").into_iter().find(|r| r["id"] == id).context("That tunnel is gone")?; let g = |k: &str| row.get(k).cloned().unwrap_or_default();
     let host = core.host(&g("host"))?; let c = ssh::get(core, &host).await?; let port: u16 = g("local").rsplit(':').next().unwrap_or("").parse().context("The local port is not a number")?; let kind = g("kind");
     let r = if kind == "Remote" { let (h, p) = target(&g("target"))?; let got = c.h.tcpip_forward("127.0.0.1", port as u32).await.map_err(|_| anyhow!("{} did not allow port {port}", host.name))?; let real = if port == 0 { got } else { port as u32 }; lock(&c.forwards).insert(real, (h, p)); Running { host: host.id, task: None, remote: Some((c, real)) } }
     else { let l = TcpListener::bind(("127.0.0.1", port)).await.map_err(|_| anyhow!("Port {port} is already in use on this Mac"))?; let to = if kind == "SOCKS" { None } else { Some(target(&g("target"))?) };
         let (core2, tid, h2) = (core.clone(), id.to_string(), host.clone()); let task = tokio::spawn(async move { let mut c = c; while let Ok((s, _)) = l.accept().await { let _ = s.set_nodelay(true); if c.h.is_closed() { match ssh::get(&core2, &h2).await { Ok(n) => c = n, Err(e) => { core2.event(json!({"ev":"tunnel","id":tid,"error":e.to_string()})); continue } } } let (c, to) = (c.clone(), to.clone()); tokio::spawn(async move { let _ = match to { Some((h, p)) => pipe(c, s, h, p).await, None => socks(c, s).await }; }); } }); Running { host: host.id, task: Some(task), remote: None } };
-    core.tunnels.lock().await.insert(id.into(), r); Ok(V::Null)
+    let mut all = core.tunnels.lock().await;
+    if lock(&core.turns).get(id) != Some(&turn) { drop(all); if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } ssh::release(core, &r.host).await; return Ok(V::Null) }
+    all.insert(id.into(), r); Ok(V::Null)
 }

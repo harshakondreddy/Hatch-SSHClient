@@ -1,6 +1,8 @@
 # Hatch
 
-A compact SSH client for the Mac: terminals, split panes, files as your user or as root, SFTP, tunnels, snippets and your own highlight words. No cloud, no accounts.
+A compact SSH client for the Mac, written in Rust with a plain JavaScript interface: terminals and split panes, files as your user or as root, SFTP, a read-only Kubernetes view, tunnels, snippets and your own highlight words. No cloud, no accounts, no telemetry.
+
+[**Download the latest .dmg**](https://github.com/harshakondreddy/Hatch-SSHClient/releases/latest)
 
 For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Intel Macs, Windows or Linux. Formerly called SSHClient; the code and data folder keep that name.
 
@@ -8,6 +10,7 @@ For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Inte
 
 *Screenshots are from the demo version of the interface, with made-up servers.*
 
+- [How it is built](#how-it-is-built)
 - [Tech stack](#tech-stack)
 - [Download and install](#download-and-install)
 - [First steps](#first-steps)
@@ -19,6 +22,15 @@ For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Inte
 - [Publish a new release](#publish-a-new-release)
 - [Code and tests](#code-and-tests)
 
+## How it is built
+
+I am a DevOps engineer, and I built Hatch around my own day: log in as a user, `sudo su`, work as root, usually through a jump host.
+
+- **One narrow boundary.** The interface talks to the Rust core through a single function, `Core::call(cmd, args)`. `ui/api.js` is the only file that knows about it, so the same interface also runs as a browser demo with made-up servers.
+- **A root password that a fake prompt cannot get.** It is filled in only at a prompt that carries a random number the app chose, and only after the app asked for root.
+- **Tested against real servers.** The suites create temporary Linux users and SSH servers and drive the interface with Playwright: connections, jump hosts, root, files, tunnels, layouts and failure cases, more than 400 checks in all.
+- **Releases from a clean machine.** The installer is built by GitHub Actions on a macOS runner, started by hand.
+
 ## Tech stack
 
 | Part | Built with |
@@ -29,6 +41,7 @@ For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Inte
 | Storage | One `.xlsx` spreadsheet |
 | Tests | Python and Playwright against real Linux SSH servers |
 | Releases | GitHub Actions on a macOS runner |
+| Read-only cluster view | `kubectl`, on a server or on this Mac |
 
 ## Download and install
 
@@ -59,6 +72,9 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 - Saved logins: one user name with a password or key, used by many servers
 - Jump hosts (one or more hops), and a default login and jump host for every server
 - SOCKS5 and HTTP proxies
+- Environment variables and SSH agent forwarding, per server or group
+- New SSH key (ED25519 or RSA 4096) made in `~/.ssh`
+- Telnet, for old switches and boxes without SSH
 - Server identity check against `~/.ssh/known_hosts`, with a warning when a key changes
 - A lost or frozen connection is noticed; one Enter reconnects every lost terminal of that server
 - Works with servers that limit sessions, by opening a second connection
@@ -73,6 +89,7 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 ![Servers in groups, with production in red](docs/screenshots/servers.png)
 
 - Grid or list, groups that fold, search by name, address or user
+- Settings for a whole group, "Open all", pick several servers, drag a server to a group
 - Add, edit, duplicate, delete, import from `~/.ssh/config`
 - Point at `Servers` for a quick pull-out list; search everything with ⌘K
 - **Run on many:** one command on several servers, with select all or a whole group, as root if you want
@@ -85,6 +102,7 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 - Split right and down, drag panes and bars, enlarge one pane, or move it to its own tab
 - **Type in all terminals** at once. Servers in a group containing `prod` are left out until you include them
 - A terminal on this Mac
+- **Session logs**, on by default, kept 2 or 5 days, at most 50 MB; save a terminal's output to Downloads
 - Find with a match count, clear, jump between prompts, Cmd-click a path to show it in Files
 - Copy on select; a preview before pasting several lines as root or into a `prod` server
 - Vim, less, top and tmux work, with wheel scrolling
@@ -97,6 +115,7 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 - Downloads go to your Downloads folder
 - Each transfer shows size done and speed, and can be cancelled
 - A cut upload does not replace the real file, and the half file is removed later
+- Files over SCP for servers without SFTP
 
 ### File editor
 ![Editing a shell script on the server](docs/screenshots/editor.png)
@@ -111,11 +130,21 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 - This Mac on one side, a server on the other, or two servers
 - Copy between them, several sessions, a transfer list with cancel
 
+### Kubernetes (read only)
+![Pods in a cluster, with their status](docs/screenshots/kubernetes.png)
+
+- Use `kubectl` on a server, or on this Mac with a kubeconfig file or pasted text
+- Workloads, services, config, volume claims, nodes and events; filter by namespace
+- Describe, YAML, logs, follow logs, and a shell inside a pod
+- Secrets stay hidden until you ask. A pasted kubeconfig is never written to a file
+
 ### Tunnels and snippets
 ![A saved tunnel and the form for a new one](docs/screenshots/tunnels.png)
 
 - Local, remote and SOCKS tunnels, listening on this Mac only
 - Snippets: saved commands, several lines, with `{blanks}` to fill in before running
+
+![Snippets with run, paste and edit](docs/screenshots/snippets.png)
 
 ### Highlighting and looks
 ![Your own highlight words and the built-in colors](docs/screenshots/highlighting.png)
@@ -124,8 +153,8 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 
 - Built-in colors for errors, warnings, healthy states, addresses, paths and dates
 - Your own words, filled or colored text, matching capitals or whole words
-- Dark, light or match the Mac; compact or comfortable spacing; see-through window
-- Terminal color schemes, fonts, size and cursor style
+- Dark, light or match the Mac
+- Four terminal color schemes, four fonts, size, bolder text and cursor style
 - Top bar figures: CPU, memory, disk, network speed, response time
 
 ## Keyboard shortcuts
@@ -156,6 +185,9 @@ Read this before you use it on important servers.
 - A saved password is never shown again in the app.
 - The root password is filled in only at a prompt that carries the app's own random number, so a fake prompt gets nothing.
 - Server keys are checked against `~/.ssh/known_hosts`, the same file the `ssh` command uses.
+- **Session logs hold whatever the server prints**, including anything secret a command shows. Turn them off in Settings > Session logs if that matters.
+- **Telnet is not encrypted.** Use it only on a network you trust.
+- Agent forwarding lets that server use your keys while you are connected. It is off unless you turn it on.
 - There is no account, no cloud and no telemetry. The app connects to the servers, proxies and tunnels you set up.
 - The app is signed without an Apple developer certificate and is not notarized. Releases are built by GitHub Actions from the code in this repository.
 - Personal project, not independently audited.
@@ -206,6 +238,7 @@ The job builds the app on a GitHub Mac, creates the tag `v<version>` and publish
 
 - `src-tauri/src/lib.rs`: the core behind one function
 - `ssh.rs` logins and connections, `term.rs` terminals and root, `files.rs` files, `tunnels.rs`, `store.rs` spreadsheet, `secrets.rs` secrets in memory, `hostkeys.rs` server keys
+- `kube.rs` the Kubernetes view, `logs.rs` session logs, `telnet.rs`, `shellfs.rs` files over SCP, `extras.rs` group settings and SSH keys
 - `main.rs`: window and menu
 - `ui/`: the interface, plain JavaScript with xterm.js, no build step
 - `demo/`: the same interface with made-up servers. `python3 demo/build.py` writes `demo/site`
@@ -214,7 +247,7 @@ The tests need Linux and root, because they create temporary users and SSH serve
 
     cd src-tauri && cargo build --no-default-features --features dev && cd ..
     export DEVSERVER=$PWD/src-tauri/target/debug/devserver
-    python3 tests/ui.py && python3 tests/cases.py && python3 tests/fixes.py
+    for t in ui cases new fixes core demo layout every review; do python3 tests/$t.py || break; done
 
 `bash tests/lab.sh` starts a small Linux server on your Mac to try the app against.
 

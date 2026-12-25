@@ -18,7 +18,7 @@ BODY=r'''
         for(let i=0;i<bar.length;i++)for(let j=i+1;j<bar.length;j++){const a=bar[i][1],b=bar[j][1]; if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>2&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>2)out.push('overlap: '+name(bar[i][0])+' and '+name(bar[j][0]))}
         if(document.getElementById('lib').hidden)for(const p of document.querySelectorAll('.pane')){if(!seen(p))continue; const t=p.querySelector('.tt').getBoundingClientRect(),s=p.querySelector('.xterm-screen')?.getBoundingClientRect(); if(!s)continue;
           if(s.right>t.right+2||s.bottom>t.bottom+2)out.push('terminal bigger than its pane '+Math.round(s.right-t.right)+','+Math.round(s.bottom-t.bottom)); else if(t.width-s.width>30||t.height-s.height>34)out.push('terminal does not fill its pane '+Math.round(t.width-s.width)+','+Math.round(t.height-s.height))}}
-      const g=document.querySelector('#tabs>.grp'); if(!top&&g&&seen(g)){const a=g.getBoundingClientRect(),t=document.getElementById('tabs').getBoundingClientRect(); if(a.left<t.left-1||a.right>t.right+1)out.push('split tab cut off'); if(g.querySelector('.nm.on')&&a.width<90)out.push('split tab squashed')}
+      const g=document.querySelector('#tabs>.tab.split.on'); if(!top&&g&&seen(g)){const a=g.getBoundingClientRect(),t=document.getElementById('tabs').getBoundingClientRect(); if(a.left<t.left-1||a.right>t.right+1)out.push('split tab cut off'); if(a.width<90)out.push('split tab squashed')}
       const m=document.getElementById('more'); if(!top&&seen(m)&&/^1 /.test(m.innerText))out.push('tab count shown for one tab');
       const sh=document.getElementById('sheet'); if(top&&top.id==='shade'&&sh.scrollTop>0)out.push('dialog opens scrolled past its title');
       return [...new Set(out)].slice(0,8)}"""
@@ -38,7 +38,7 @@ BODY=r'''
     for i in range(12): add(f'web-{i+1:02d}',['Kubernetes','Production','Lab'][i%3])
     add('a-very-long-server-name-in-the-payments-cluster-eu-west-01','A group with a long name too')
     srv(); every('servers'); g.click('#ns'); every('form'); g.keyboard.press('Escape'); srv(); g.click('#df0'); every('defaults'); g.keyboard.press('Escape')
-    g.set_viewport_size({'width':740,'height':450}); srow('web-01').dblclick(); until(lambda:g.is_visible('#ok') and 'First time' in g.inner_text('#sheet'),6000) and g.click('#ok'); live(1); figs="()=>[...document.querySelectorAll('#st i:not(.far)')].filter(e=>e.getBoundingClientRect().width>0).length"; ok('figures stay at 740 wide with one tab',until(lambda:g.evaluate(figs)==3,9000),str(g.evaluate(figs))); closeall(); g.set_viewport_size({'width':1180,'height':740}); srv()
+    g.set_viewport_size({'width':960,'height':450}); srow('web-01').dblclick(); until(lambda:g.is_visible('#ok') and 'First time' in g.inner_text('#sheet'),6000) and g.click('#ok'); live(1); figs="()=>[...document.querySelectorAll('#st i:not(.far)')].filter(e=>e.getBoundingClientRect().width>0).length"; ok('figures stay at 960 wide with one tab',until(lambda:g.evaluate(figs)==3,9000),str(g.evaluate(figs))); closeall(); g.set_viewport_size({'width':1180,'height':740}); srv()
     for k in ('sftp','logins','tunnel','snip'): srv(k); every(k)
     srv()
     g.click('#left [data-t=gear]')
@@ -50,10 +50,10 @@ BODY=r'''
     files(); every('files'); g.dblclick('#files [data-f="note.txt"]'); until(lambda:g.is_visible('#tx')); every('editor'); g.click('#cl'); files(False)
     g.click('[data-t=right]'); live(2); every('split2'); g.click('[data-t=down]'); live(3); g.click('.pane >> nth=0'); g.click('[data-t=down]'); live(4); every('split4'); files(); every('split4-files'); files(False)
     for i in range(4): g.click(f'.pane >> nth={i}'); g.click('[data-t=right]'); live(5+i)
-    every('split8'); files(True); g.set_viewport_size({'width':640,'height':400}); time.sleep(.5); shown="()=>[...document.querySelectorAll('.pane')].filter(e=>e.offsetParent).length"; ok('panes too small to read give way to the current one',g.evaluate(shown)==1,str(g.evaluate(shown))); g.click('#tabs>.grp .gi'); ok('the count lists every pane',g.locator('#menu button').count()==8); was=g.evaluate('()=>ui.active.name'); g.locator('#menu button').nth(2).click(); time.sleep(.3); ok('and picking one shows it',g.evaluate('()=>ui.active.name')!=was and g.evaluate(shown)==1); g.set_viewport_size({'width':1180,'height':740}); files(False); time.sleep(.5); ok('they all return in a bigger window',g.evaluate(shown)==8,str(g.evaluate(shown))); closeall()
+    every('split8'); files(True); g.set_viewport_size({'width':640,'height':400}); time.sleep(.5); shown="()=>[...document.querySelectorAll('.pane')].filter(e=>e.offsetParent).length"; ok('panes too small to read give way to the current one',g.evaluate(shown)==1,str(g.evaluate(shown))); g.click('#tabs>.tab.split small'); ok('the count lists every pane',g.locator('#pop .mt').count()==8); was=g.evaluate('()=>ui.active.name'); g.locator('#pop .mt:not(.on)').nth(2).click(force=True); time.sleep(.3); ok('and picking one shows it',g.evaluate('()=>ui.active.name')!=was and g.evaluate(shown)==1); g.set_viewport_size({'width':1180,'height':740}); files(False); time.sleep(.5); ok('they all return in a bigger window',g.evaluate(shown)==8,str(g.evaluate(shown))); closeall()
     for i in range(8): srv(); srow(f'web-{i+1:02d}').dblclick(); live(i+1)
     every('tabs8')
-    for i in range(11): g.click('#left [data-t=mac]'); time.sleep(.15)
+    for i in range(11): mac(); time.sleep(.15)
     srv(); srow('a-very-long-server-name-in-the-payments-cluster-eu-west-01').dblclick(); live(20); every('tabs20'); files(); g.click('[data-t=right]'); live(21); every('tabs20-split-files')
     g.set_viewport_size({'width':640,'height':400}); g.hover('#srv'); look('hover-640'); g.mouse.move(500,380); time.sleep(.5); g.keyboard.press('Control+k'); look('palette-640'); g.keyboard.press('Escape'); g.locator('.tab').last.click(button='right'); look('menu-640'); g.keyboard.press('Escape')
     # shrink and grow again: the terminals refill

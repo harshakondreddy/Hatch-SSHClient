@@ -21,8 +21,11 @@ BODY=r'''
     def sweep(screen,setup,limit=80):
         global total
         if ONLY and screen not in ONLY.split(','): return
-        try: calm(); setup(); time.sleep(.4)
-        except Exception as x: missed.setdefault(screen,[]).append('could not open: '+str(x)[:200]); print('   could not open',screen,flush=True); return
+        def unfold():   # pressing a group header folds it, and that is saved
+            srv()
+            while g.locator('#sl h4 button[aria-expanded=false]').count(): g.locator('#sl h4 button[aria-expanded=false]').first.click()
+        try: calm(); unfold(); calm(); setup(); time.sleep(.4)
+        except Exception as x: missed.setdefault(screen,[]).append('could not open: '+str(x)[:200]); print('   could not open',screen,chr(10).join(str(x).splitlines()[1:14]),flush=True); return
         items=g.evaluate(LIST); done=set()
         for it in items[:limit]:
             k=(it['key'],it['n'])
@@ -32,7 +35,7 @@ BODY=r'''
             if list(done).count(short)>0: continue
             done.add(short)
             try:
-                calm(); setup(); time.sleep(.25)
+                calm(); unfold() if screen=='servers' else None; calm(); setup(); time.sleep(.25)
                 if not g.evaluate(TAG,list(k)): missed.setdefault(screen,[]).append(it['name']); continue
                 e=g.locator('[data-now]'); before=g.evaluate(STATE); n=len(errs); total+=1
                 if it['tag']=='SELECT': vals=e.evaluate('e=>[...e.options].map(o=>o.value)'); len(vals)>1 and e.select_option(vals[1] if e.input_value()==vals[0] else vals[0],timeout=2000)

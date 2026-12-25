@@ -6,11 +6,12 @@ export class Session {
   get prompt() { const p = this.cwd === this.home ? '~' : this.cwd.startsWith(this.home + '/') ? '~' + this.cwd.slice(this.home.length) : this.cwd; return this.h.local ? `\x1b[32mharsha@macbook\x1b[0m \x1b[34m${p}\x1b[0m % ` : this.user === 'root' ? `\x1b[33mroot@${this.host}\x1b[0m:\x1b[34m${p}\x1b[0m# ` : `\x1b[32mharsha@${this.host}\x1b[0m:\x1b[34m${p}\x1b[0m$ ` }
   put(s) { this.term.write(s.replace(/\r?\n/g, '\r\n')) }
   start() { this.live = true; this.ask() }
-  ask() { if (this.chain?.length) { const [op, c] = this.chain.shift(); if (op === '&&' && this.err || op === '||' && !this.err) return this.ask(); this.err = false; return this.step(c) } if (this.back) { [this.user, this.home] = this.back; this.back = null } this.buf = ''; this.pos = 0; this.hi = this.hist.length; this.on.prompt?.(); this.put(this.prompt); this.on.change?.() }
+  ask() { if (this.chain?.length) { const [op, c] = this.chain.shift(); if (op === '&&' && this.err || op === '||' && !this.err) return this.ask(); this.err = false; return this.step(c) } if (this.back) { [this.user, this.home] = this.back; this.back = null } this.buf = ''; this.pos = 0; this.hi = this.hist.length; this.on.prompt?.(); this.term.write('\x1b[?2004h'); this.put(this.prompt); this.on.change?.() }
   redraw() { const back = strip(this.buf.slice(this.pos)).length; this.term.write(`\r\x1b[J${this.prompt}${this.buf}${back ? `\x1b[${back}D` : ''}`) }
   // Everything typed or pasted arrives here, as it would for a real connection.
-  input(d) { if (!this.live) { if (d === '\r' || d === 'r') this.on.reconnect?.(); return } if (this.app) return this.app.key(d);
-    if (d.startsWith('\x1b[200~')) d = d.slice(6).replace(/\x1b\[201~$/, '');
+  input(d) { if (!this.live) { if (d === '\r' || d === 'r') this.on.reconnect?.(); return } const pasted = d.startsWith('\x1b[200~'); if (pasted) d = d.slice(6).replace(/\x1b\[201~$/, '');
+    if (this.app) return this.app.key(d);
+    if (pasted && /[\r\n]/.test(d)) { const t = d.replace(/\r\n?/g, '\n'); this.buf = this.buf.slice(0, this.pos) + t + this.buf.slice(this.pos); this.pos += t.length; return this.put(t) }
     const cu = d === '\x1b[A' || d === '\x1bOA', cd = d === '\x1b[B' || d === '\x1bOB';
     if (cu || cd) { this.hi = Math.max(0, Math.min(this.hist.length, this.hi + (cu ? -1 : 1))); this.buf = this.hist[this.hi] ?? ''; this.pos = this.buf.length; return this.redraw() }
     if (/^\x1b(\[|O)[CD]$/.test(d)) { this.pos = Math.max(0, Math.min(this.buf.length, this.pos + (d.endsWith('C') ? 1 : -1))); return this.redraw() }
@@ -24,7 +25,7 @@ export class Session {
     if (!opts.length) return; let same = opts[0]; for (const o of opts) while (!o.startsWith(same)) same = same.slice(0, -1); const from = opts[0].startsWith('sudo') && left.startsWith('sudo') ? left.trimStart() : w; if (same.length > from.length) { this.buf = left.slice(0, left.length - from.length) + same + this.buf.slice(this.pos); this.pos = left.length - from.length + same.length; return this.redraw() } if (opts.length > 1) { this.put('\n' + opts.map(o => o.trim().replace(/.*\/(?=.)/, '')).join('  ') + '\n'); this.redraw() } }
   exec(line) { const parts = line.split('|').map(s => s.trim()); let out; parts.forEach((p, i) => { const s = {host: this.host, user: this.user, cwd: this.cwd, home: this.home}; out = run(p, s, i ? strip(out) + '\n' : parts.length > 1 ? null : undefined) }); return out }
   // a; b and a && b and a || b
-  enter(line) { if (!line) return this.ask(); if (this.hist.at(-1) !== line) this.hist.push(line); const P = line.match(/(?:"[^"]*"|'[^']*'|&(?!&)|\|(?!\|)|[^;&|"'])+|;|&&|\|\|/g) ?? [line]; this.chain = []; this.err = false; for (let i = 1; i < P.length; i += 2) if (P[i + 1]?.trim()) this.chain.push([P[i], P[i + 1].trim()]); this.step(P[0].trim()) }
+  enter(line) { this.term.write('\x1b[?2004l'); if (!line) return this.ask(); if (this.hist.at(-1) !== line) this.hist.push(line); const P = line.match(/(?:"[^"]*"|'[^']*'|&(?!&)|\|(?!\|)|[^;&|"'\n])+|;|&&|\|\||\n/g) ?? [line]; this.chain = []; this.err = false; for (let i = 1; i < P.length; i += 2) if (P[i + 1]?.trim()) this.chain.push([P[i], P[i + 1].trim()]); this.step(P[0].trim()) }
   step(line) { const root = this.user === 'root';
     if (/^(sudo\s+(su|-i)(\s+-)?|su(\s+-)?)$/.test(line)) return this.root(/-i|-$/.test(line));
     if (/^sudo\s/.test(line) && !root) { const go = () => { this.back = [this.user, this.home]; this.user = 'root'; this.done(line.replace(/^sudo\s+/, '')) }; return this.h.asks && !this.pwd ? this.password(go) : go() } this.done(line.replace(/^sudo\s+/, '')) }
@@ -33,7 +34,7 @@ export class Session {
   done(line) { let m; const c = line.split(/\s+/)[0];
     try { if (c === 'cd') { const p = norm(this.cwd, line.slice(2).trim().replace(/^['"]|['"]$/g, ''), this.home), x = fs(this.host)[p]; if (!x) throw Error(`cd: ${line.slice(3)}: No such file or directory`); if (!x.dir) throw Error(`cd: ${line.slice(3)}: Not a directory`); if (!may(x, this.user)) throw Error(`cd: ${line.slice(3)}: Permission denied`); this.cwd = p; return this.ask() }
       if (c === 'clear') { this.term.write('\x1b[2J\x1b[3J\x1b[H'); return this.ask() } if (c === 'history') { this.put(this.hist.map((h, i) => `${String(i + 1).padStart(4)}  ${h}`).join('\n') + '\n'); return this.ask() }
-      if (c === 'exit' || c === 'logout') { if (this.stack.length) { [this.user, this.home] = this.stack.pop(); this.put('exit\n'); this.on.root?.(); return this.ask() } this.live = false; this.put('\x1b[90mSession ended. Press Enter to connect again.\x1b[0m\n'); return this.on.change?.() }
+      if (c === 'exit' || c === 'logout') { if (this.stack.length) { [this.user, this.home] = this.stack.pop(); this.put('exit\n'); this.on.root?.(); return this.ask() } this.live = false; return this.on.change?.() }
       if (/^(vim?|view|nvim)$/.test(c)) return this.vim(line.split(/\s+/).filter(x => !/^-/.test(x))[1]); if (c === 'less' || c === 'more') { const p = line.split(/\s+/).at(-1); return this.pager(run('cat ' + p, this), p) } if (c === 'top' || c === 'htop') return this.top();
       if (/^(journalctl|kubectl logs|k logs|tail)\b.* -[a-z]*f\b/.test(line)) { this.put(this.exec(line.replace(/ -([a-z]*)f([a-z]*)/, (_, a, b) => a + b ? ` -${a}${b}` : '')) + '\n'); return this.follow() }
       if (m = line.match(/^echo\s+(.*?)\s*(>>?)\s*(\S+)$/)) { const p = norm(this.cwd, m[3], this.home), old = fs(this.host)[p]?.text ?? '', t = run('echo ' + m[1], this) + '\n'; if (!save(this.host, p, m[2] === '>>' ? old + t : t, this.user)) throw Error(`bash: ${m[3]}: Permission denied`); return this.ask() }
