@@ -2,7 +2,7 @@
 
 ## December 24, 2026: every feature checked by hand on the Mac
 
-Results are in `docs/MAC-CHECK.md` (kept local). Found and fixed there; all nine test suites then passed (Linux test machine) and the build was installed. Not checked: Touch ID, sleep and wake, trackpad feel, a real cluster, real servers. Not committed.
+Results are in `docs/MAC-CHECK.md` (kept local). Found and fixed there; all nine test suites then passed (Linux test machine). A second round of bad input, dropped connections and a tiny window found nothing. Released as 0.4.0. Not checked: Touch ID, sleep and wake, trackpad feel, a real cluster, real servers.
 
 ## December 24, 2026: pre-release round
 
