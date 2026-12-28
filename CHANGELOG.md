@@ -2,6 +2,7 @@
 
 ## Not released
 
+- The pull-out server list is wider and no longer cuts a name shorter when you point at it.
 - The list behind "N tabs" can close a terminal: × on each line, or right-click for the tab menu.
 - With several servers selected, the Connect bar sits beside This Mac instead of at the bottom.
 - A file upload or download that is cut off keeps what arrived, and Resume carries on from there. Not for servers that only have SCP, or for copies from one server to another: those start again

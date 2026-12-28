@@ -411,14 +411,14 @@ body.nofiles :is(#fp,#fg){display:none!important}
 #fg{width:5px}
 #fg,#fg:hover{background:var(--tbg);border-radius:0}
 /* the pull-out server list */
-#dr{width:270px}
+#dr{width:clamp(270px,34vw,380px)}
 #dr .dv{position:relative;height:36px;min-height:36px;flex:none;gap:9px;padding:0 8px}
 #dr .dv span{display:flex;flex-direction:column;min-width:0;line-height:15px}
 #dr .dv :is(b,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #dr .dv b{font-weight:500}
 #dr .dv small{font-size:11px;line-height:13px;color:var(--soft)}
 #dr .dv em{display:flex;color:var(--soft)}
-#dr .dv .btn{position:absolute;right:6px;top:8px}
+#dr .dv .btn{position:absolute;right:6px;top:7px;width:22px;min-width:0;height:22px;padding:0;display:grid;place-items:center}
 #dr h3 i{font-style:normal;font-weight:400;opacity:.7;margin-left:4px}
 /* a saved word's own style choices keep their width and wrap */
 .cols.in{flex-wrap:wrap;row-gap:9px;padding-bottom:9px}.cols.in :is(.seg,.opt){flex:none}
@@ -692,7 +692,7 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 .pname button{color:var(--soft);font-size:15px;line-height:1}
 /* The server picker on the SFTP screen uses its panel's width, and Connect never covers an address. */
 .choose .hunt,.choose .cl{width:min(760px,100%)}
-#dr .dv:hover{padding-right:86px}
+#dr .dv{padding-right:34px}
 .os{flex:none!important;display:inline-flex!important}
 #wt{flex:1;min-width:0}
 #wa,#wx{flex:none}
