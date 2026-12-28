@@ -78,7 +78,7 @@ export function groupSheet(name) {
 }
 
 // ---------- saved output
-const text = p => { const b = p.term.buffer.normal, out = []; for (let i = 0; i < b.length; i++) { const l = b.getLine(i); if (!l) continue; const s = l.translateToString(true); l.isWrapped && out.length ? out[out.length - 1] += s : out.push(s) } return out.join('\n').replace(/\n+$/, '') };
+const text = p => { if (p.nap) return p.nap.text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '').split('\n').map(l => l.trimEnd()).join('\n').replace(/\n+$/, ''); const b = p.term.buffer.normal, out = []; for (let i = 0; i < b.length; i++) { const l = b.getLine(i); if (!l) continue; const s = l.translateToString(true); l.isWrapped && out.length ? out[out.length - 1] += s : out.push(s) } return out.join('\n').replace(/\n+$/, '') };
 const view = (title, body, extra = '') => { A.sheet(`<h2>${A.esc(title)}</h2>${extra}<pre id="kout">${A.esc(body) || 'Nothing yet.'}</pre>${A.row('<button class="btn" id="cp">Copy all</button>', '<span></span>', '<button class="btn main" data-shut>Close</button>')}`, {wide: true}); A.$('cp').onclick = () => navigator.clipboard?.writeText(body).then(() => A.toast('Copied'), () => A.toast('Could not copy here')); const o = A.$('kout'); o.scrollTop = o.scrollHeight };
 export async function saveOutput(p) {
   const body = text(p), name = `${p.name}.log`.replace(/[^\w.-]+/g, '-');

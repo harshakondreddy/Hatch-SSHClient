@@ -13,6 +13,7 @@ mod telnet;
 mod term;
 mod tunnels;
 mod update;
+mod views;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value as V, json};
@@ -36,6 +37,8 @@ pub struct Core {
     pub(crate) stops: Mutex<std::collections::HashSet<u64>>, // transfers asked to stop
     opening: Mutex<std::collections::HashMap<u32, Arc<tokio::sync::Notify>>>, // terminals and file sessions still connecting
     pub(crate) parts: Mutex<Vec<(String, bool, String)>>, // half uploads a lost connection left behind: host, as root, path
+    pub(crate) halves: Mutex<HashMap<String, files::Half>>, // cut transfers that can carry on
+    pub(crate) views: Mutex<HashMap<u32, views::View>>, // terminals shown in a window of their own
     pub(crate) typed: Mutex<HashMap<String, String>>, // login passwords of this run, for a second connection
     asks: Mutex<HashMap<u64, oneshot::Sender<V>>>,
     next: AtomicU64,
@@ -67,10 +70,10 @@ impl Core {
     }
     pub fn new(home: PathBuf, data: PathBuf, emit: Emit) -> Result<Arc<Core>> {
         term::forget_keys(&data);
-        let core = Arc::new(Core { emit: Mutex::new(emit), home, store: Mutex::new(store::Store::open(data.join("hosts.xlsx"))?), data, logging: Default::default(), awake: Default::default(), kube: Default::default(), panes: Default::default(), conns: Default::default(), tunnels: Default::default(), typed: Default::default(), parts: Default::default(), stops: Default::default(), opening: Default::default(), turns: Default::default(), asks: Default::default(), next: AtomicU64::new(1) }); logs::prune(&core); Ok(core)
+        let core = Arc::new(Core { emit: Mutex::new(emit), home, store: Mutex::new(store::Store::open(data.join("hosts.xlsx"))?), data, logging: Default::default(), awake: Default::default(), kube: Default::default(), panes: Default::default(), conns: Default::default(), tunnels: Default::default(), typed: Default::default(), parts: Default::default(), halves: Default::default(), views: Default::default(), stops: Default::default(), opening: Default::default(), turns: Default::default(), asks: Default::default(), next: AtomicU64::new(1) }); logs::prune(&core); Ok(core)
     }
     pub fn set_emit(&self, e: Emit) { *lock(&self.emit) = e }
-    pub(crate) fn send(&self, pane: u32, b: &[u8]) { let e = lock(&self.emit).clone(); e(pane, b) }
+    pub(crate) fn send(&self, pane: u32, b: &[u8]) { let e = lock(&self.emit).clone(); e(pane, b); if pane != 0 { self.mirror(pane, b) } }
     pub(crate) fn event(&self, v: V) { self.send(0, v.to_string().as_bytes()) }
     /// Shows a question in the window and waits. None means Cancel.
     pub(crate) async fn ask(&self, v: V) -> Option<V> { self.ask_while(v, || false).await.unwrap_or(None) }
@@ -97,7 +100,8 @@ impl Core {
         if let Some(t) = id.strip_prefix("quick:") { return Ok(ssh::resolve(self, &ssh::typed_row(id, t))) }
         let r = lock(&self.store).rows("Hosts").into_iter().find(|r| r["id"] == id); r.map(|r| ssh::resolve(self, &r)).ok_or_else(|| anyhow!("That server is no longer in the list")) }
     /// The app is closing: no kubeconfig stays on disk.
-    pub fn quitting(&self) { term::forget_keys(&self.data) }
+    pub fn quitting(&self) { term::forget_keys(&self.data);
+        for (k, v) in lock(&self.halves).drain() { if k.starts_with("d\0") && let Some(p) = v.part { let _ = std::fs::remove_file(p); } } }
     /// Number of open terminals, for the question before quitting.
     pub fn live(&self) -> usize { lock(&self.panes).len() }
 
@@ -143,6 +147,10 @@ impl Core {
             "cwd" => Ok(json!(lock(&self.panes).get(&id).and_then(|p| p.cwd()))),
             "many" => ssh::many(self, &a).await,
             "os" => ssh::os(self, s(&a, "host")).await,
+            "discard" => { let v: Vec<&str> = a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()).collect(); files::discard(self, s(&a, "host"), &v); Ok(V::Null) }
+            "pop" => { self.pop(id, a["seed"].clone())?; Ok(V::Null) }
+            "pop_leave" => { self.leave(id); Ok(V::Null) }
+            "pop_size" => { self.fast("size", &a); self.event(json!({"ev":"popsize","id":id,"cols":a["cols"],"rows":a["rows"]})); Ok(V::Null) }
             "stop" => { lock(&self.stops).insert(a["job"].as_u64().unwrap_or(0)); Ok(V::Null) }
             "tunnel" => tunnels::set(self, s(&a, "tunnel"), a["on"].as_bool().unwrap_or(false)).await,
             "ls" | "read" | "write" | "mkdir" | "rename" | "rm" | "chmod" | "upload" | "download" | "copy" => files::call(self, id, cmd, &a).await,

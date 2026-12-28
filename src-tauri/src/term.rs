@@ -28,7 +28,7 @@ fn cwd(pid: u32) -> Option<String> { unsafe {
 fn cwd(pid: u32) -> Option<String> { Some(std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.to_string_lossy().into_owned()) }
 
 async fn flush(core: &Core, id: u32, credit: &Semaphore, log: &mut Option<Log>, b: &mut Vec<u8>) { if b.is_empty() { return } if let Some(l) = log { l.add(b) } if let Ok(p) = credit.acquire_many(b.len().min(WINDOW) as u32).await { p.forget() } core.send(id, b); b.clear() }
-fn ended(core: &Core, id: u32, code: Option<u32>, lost: bool) { core.event(json!({"ev":"ended","id":id,"code":code,"lost":lost})) }
+fn ended(core: &Core, id: u32, code: Option<u32>, lost: bool) { core.leave(id); core.event(json!({"ev":"ended","id":id,"code":code,"lost":lost})) }
 
 /// What bash runs at login: report the folder and user before every prompt, and know how to become root.
 /// A typed `sudo su` goes the same way, so the root shell reports too. Its password is typed by hand: we only
@@ -117,7 +117,7 @@ pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, r
 pub async fn root(core: &Arc<Core>, id: u32) -> Result<V> { become_root(core, id, true)?; Ok(V::Null) }
 /// Clears a half-typed line first.
 fn become_root(core: &Core, id: u32, start: bool) -> Result<()> { let set = core.setting("start"); let p = lock(&core.panes); let p = p.get(&id).ok_or(anyhow!("That terminal is closed"))?; if start && p.bash { let mut t = lock(&p.todo); t.clear(); t.push_back(Step::IfRoot); t.extend(lines(&set)) } if p.bash { p.armed.store(1, Relaxed); p.echo.store(true, Relaxed); p.input(b"\x15 become_root\r".to_vec()) } else { p.input(b"\x15sudo su\r".to_vec()) } Ok(()) }
-pub async fn close(core: &Core, id: u32) { let p = lock(&core.panes).remove(&id); if let Some(p) = p { let _ = p.tx.send(Cmd::Close); p.gone.notify_waiters(); p.gone.notify_one(); p.credit.close(); let h = p.host.clone(); drop(p); ssh::release(core, &h).await } }
+pub async fn close(core: &Core, id: u32) { core.leave(id); let p = lock(&core.panes).remove(&id); if let Some(p) = p { let _ = p.tx.send(Cmd::Close); p.gone.notify_waiters(); p.gone.notify_one(); p.credit.close(); let h = p.host.clone(); drop(p); ssh::release(core, &h).await } }
 
 /// A telnet session: no encryption, no login by us, no startup commands.
 async fn plain(core: &Arc<Core>, id: u32, h: ssh::Host, cols: u16, rows: u16) -> Result<V> {

@@ -1,0 +1,33 @@
+// One terminal in a window of its own. The main window keeps the connection; this is a second view to type in.
+import {api, quick, native, start, listen} from './api.js';
+import {attach, BUILT_IN} from './highlight.js';
+
+const $ = x => document.getElementById(x), id = +new URLSearchParams(location.search).get('id');
+// What a terminal answers by itself. The main window already does, so this one stays quiet.
+const REPLY = /^\x1b(\[[?>]?[\d;]*\$?[Rcnty]$|\[[IO]$|\[[<M]|\]|P)/;
+let term, early = [];
+const close = () => native('pop_close') ?? window.close();
+listen((pane, d) => { if (pane !== id) return; term ? term.write(d) : early.push(d) }, e => {
+  if (e.ev === 'gone') close(); else if (e.ev === 'menu' && e.id === 'close') close(); else if (e.ev === 'menu' && /^(bigger|smaller|normal)$/.test(e.id) && term) size(e.id) });
+const seed = await start(id).catch(() => null);
+if (!seed) close(); else {
+  document.title = seed.name; document.documentElement.style.setProperty('--bg', seed.options.theme.background);
+  // At the old size first, so the history lands as it was. The fit after it keeps the lines in view.
+  term = new Terminal({allowProposedApi: true, rightClickSelectsWord: false, scrollback: seed.scrollback, ...seed.options, cols: seed.cols, rows: seed.rows}); const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term'));
+  attach(term, () => ({on: seed.marks, own: seed.own, builtIn: BUILT_IN.filter(b => seed.rules[b.name]?.on !== false).map(b => ({...b, color: seed.rules[b.name]?.color ?? b.color})), pop: false}));
+  const resize = () => { try { fit.fit() } catch {} }; let told = '';
+  const tell = () => { const s = `${term.cols}x${term.rows}`; if (s !== told) { told = s; api('pop_size', {id, cols: term.cols, rows: term.rows}).catch(() => {}) } };
+  term.write(seed.text, () => { resize(); term.onResize(tell); tell(); term.scrollToBottom() }); early.forEach(d => term.write(d)); early = [];
+  addEventListener('resize', resize);
+  const send = d => { if (!REPLY.test(d)) quick('input', {id, d}) }; term.onData(send);
+  term.onSelectionChange(() => {}); $('term').addEventListener('mouseup', e => { if (!e.button && seed.copy && term.getSelection()) navigator.clipboard?.writeText(term.getSelection()).catch(() => {}) });
+  // Pasting more than one line runs commands, so it is asked first.
+  const paste = t => { const clean = (t ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, ''), n = clean.trim().split(/\r\n?|\n/).length; if (!clean) return;
+    if (n < 2 || term.buffer.active.type === 'alternate') return term.paste(clean);
+    const q = $('ask'); q.hidden = false; q.querySelector('span').textContent = `Paste ${n} lines into ${seed.name}?`; const done = ok => { q.hidden = true; if (ok) term.paste(clean); term.focus() }; $('yes').onclick = () => done(true); $('no').onclick = () => done(false); $('yes').focus() };
+  term.textarea.addEventListener('paste', e => { e.preventDefault(); e.stopImmediatePropagation(); paste(e.clipboardData?.getData('text/plain')) }, true);
+  addEventListener('contextmenu', e => { e.preventDefault(); api('clipboard').then(paste, () => {}) });
+  term.focus(); addEventListener('focus', () => term.focus());
+  window.popup = {term, paste};
+}
+function size(k) { term.options.fontSize = k === 'normal' ? seed.options.fontSize : Math.max(8, Math.min(32, term.options.fontSize + (k === 'bigger' ? 1 : -1))); dispatchEvent(new Event('resize')) }

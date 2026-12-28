@@ -15,6 +15,12 @@ type App<'a> = State<'a, Arc<Core>>;
 #[tauri::command] fn reveal(h: AppHandle) { if let Ok(d) = h.path().app_data_dir() { let _ = std::process::Command::new("open").arg(d.with_file_name("SSHClient").join("hosts.xlsx")).spawn(); } }
 /// The Mac's own window for choosing files.
 #[tauri::command] async fn pick(h: AppHandle) -> Vec<String> { use tauri_plugin_dialog::DialogExt; let (tx, rx) = tokio::sync::oneshot::channel(); h.dialog().file().pick_files(move |f| { let _ = tx.send(f); }); rx.await.ok().flatten().unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect() }
+/// A terminal in a window of its own. The page asks for the terminal once it has loaded.
+#[tauri::command] fn pop(h: AppHandle, id: u32, title: String) -> Result<(), String> {
+    let label = format!("t{id}"); if let Some(w) = h.get_webview_window(&label) { let _ = w.set_focus(); return Ok(()) }
+    tauri::WebviewWindowBuilder::new(&h, label, tauri::WebviewUrl::App(format!("pop.html?id={id}").into())).title(title).inner_size(900.0, 560.0).min_inner_size(360.0, 200.0).build().map(|_| ()).map_err(|e| e.to_string()) }
+#[tauri::command] fn pop_join(id: u32, out: Channel<InvokeResponseBody>, app: App) -> Result<V, String> { app.join(id, Arc::new(move |id, b| { let mut v = Vec::with_capacity(b.len() + 4); v.extend_from_slice(&id.to_le_bytes()); v.extend_from_slice(b); let _ = out.send(InvokeResponseBody::Raw(v)); })).map_err(|e| format!("{e:#}")) }
+#[tauri::command] fn pop_close(w: tauri::WebviewWindow) { if w.label() != "main" { let _ = w.destroy(); } }
 #[tauri::command] fn quit(h: AppHandle) { h.exit(0) }
 #[tauri::command] fn fullscreen(w: tauri::WebviewWindow) -> bool { w.is_fullscreen().unwrap_or(false) }
 
@@ -31,7 +37,7 @@ fn menu(h: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .item(&SubmenuBuilder::new(h, "Shell").item(&i("new", "Servers", "CmdOrCtrl+T")?).item(&i("add", "Add Server", "CmdOrCtrl+N")?).item(&i("palette", "Search", "CmdOrCtrl+K")?).separator().item(&i("right", "Split Right", "CmdOrCtrl+Backslash")?).item(&i("down", "Split Down", "CmdOrCtrl+Shift+Backslash")?).separator().item(&i("close", "Close Terminal", "CmdOrCtrl+W")?).build()?)
         .item(&SubmenuBuilder::new(h, "Edit").undo().redo().separator().cut().copy().paste().select_all().separator().item(&i("find", "Find in Terminal", "CmdOrCtrl+F")?).item(&i("clear", "Clear Terminal", "CmdOrCtrl+Shift+K")?).build()?)
         .item(&SubmenuBuilder::new(h, "View").item(&i("side", "Files", "CmdOrCtrl+B")?).separator().item(&i("bigger", "Bigger Text", "CmdOrCtrl+=")?).item(&i("smaller", "Smaller Text", "CmdOrCtrl+-")?).item(&i("normal", "Normal Text", "CmdOrCtrl+0")?).separator().fullscreen().build()?)
-        .item(&SubmenuBuilder::new(h, "Window").minimize().maximize().separator().item(&i("next", "Next Tab", "CmdOrCtrl+Shift+]")?).item(&i("prev", "Previous Tab", "CmdOrCtrl+Shift+[")?).build()?)
+        .item(&SubmenuBuilder::new(h, "Window").minimize().maximize().separator().item(&i("own", "Move Terminal to Own Window", "")?).separator().item(&i("next", "Next Tab", "CmdOrCtrl+Shift+]")?).item(&i("prev", "Previous Tab", "CmdOrCtrl+Shift+[")?).build()?)
         .build()
 }
 
@@ -50,9 +56,14 @@ fn main() {
             #[cfg(target_os = "macos")] glass(&w); let _ = &w; Ok(())
         })
         .menu(menu)
-        .on_menu_event(|h, e| { let _ = h.emit("menu", e.id().0.clone()); })
-        .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e { if w.state::<Arc<Core>>().live() > 0 { api.prevent_close(); let _ = w.emit("menu", "quit"); } })
-        .invoke_handler(tauri::generate_handler![attach, fast, call, open_url, reveal, pick, quit, fullscreen])
+        .on_menu_event(|h, e| { let id = e.id().0.clone(); // to the window in front, so Cmd+W in one window never closes something in another
+            let front = h.webview_windows().into_iter().find(|(_, w)| w.is_focused().unwrap_or(false)).map(|(l, _)| l).filter(|_| id != "quit").unwrap_or_else(|| "main".into());
+            if id == "quit" && let Some(w) = h.get_webview_window("main") { let _ = w.set_focus(); } let _ = h.emit_to(front.as_str(), "menu", id); })
+        .on_window_event(|w, e| match e {
+            tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "main" && w.state::<Arc<Core>>().live() > 0 => { api.prevent_close(); let _ = w.emit_to("main", "menu", "quit"); }
+            tauri::WindowEvent::Destroyed => if let Some(id) = w.label().strip_prefix('t').and_then(|n| n.parse().ok()) { w.state::<Arc<Core>>().leave(id) } else if w.label() == "main" { w.app_handle().exit(0) }
+            _ => {} })
+        .invoke_handler(tauri::generate_handler![attach, fast, call, open_url, reveal, pick, quit, fullscreen, pop, pop_join, pop_close])
         .build(tauri::generate_context!()).expect("could not start")
         .run(|h, e| if let tauri::RunEvent::Exit = e { if let Some(c) = h.try_state::<Arc<Core>>() { c.quitting() } });
 }
