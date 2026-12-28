@@ -22,5 +22,5 @@ export function smartScroll(term, send, opt = {}) {
     return false;
   });
   term.element.addEventListener('mousedown', e => { if (!e.altKey || e.button || !tracking() || o.clicks !== 'option') return; const [x, y] = cell(e); send(report(0, x, y) + report(0, x, y, true)); e.preventDefault(); e.stopPropagation() }, true);
-  return {tracking, options: o};
+  return {tracking, options: o, on};
 }

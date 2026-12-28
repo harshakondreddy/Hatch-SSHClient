@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
         while let Some(Ok(Message::Text(t))) = r.next().await { let v: serde_json::Value = serde_json::from_str(&t).unwrap(); let cmd = v["cmd"].as_str().unwrap().to_string();
             if cmd == "init" { core.set_emit(emit.clone()) }
             if cmd == "pop_join" { let id = v["a"]["id"].as_u64().unwrap_or(0) as u32; let r = core.join(id, emit.clone()); joined = Some(id); let _ = tx.send(Message::text(match r { Ok(x) => serde_json::json!({"re":v["n"],"ok":x}), Err(e) => serde_json::json!({"re":v["n"],"error":format!("{e:#}")}) }.to_string())); continue }
-            if ["input", "size", "ack"].contains(&cmd.as_str()) { core.fast(&cmd, &v["a"]); continue }
+            if ["input", "size", "ack", "pop_input"].contains(&cmd.as_str()) { core.fast(&cmd, &v["a"]); continue }
             let (core, tx) = (core.clone(), tx.clone()); tokio::spawn(async move { let r = core.call(&cmd, v["a"].clone()).await; let _ = tx.send(Message::text(match r { Ok(x) => serde_json::json!({"re":v["n"],"ok":x}), Err(e) => serde_json::json!({"re":v["n"],"error":format!("{e:#}")}) }.to_string())); }); }
         if let Some(id) = joined { core.leave(id) } }); }
     Ok(())

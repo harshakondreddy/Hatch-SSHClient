@@ -151,7 +151,7 @@ impl Core {
             "os" => ssh::os(self, s(&a, "host")).await,
             "discard" => { let v: Vec<&str> = a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()).collect(); files::discard(self, s(&a, "host"), &v); Ok(V::Null) }
             "pop" => { self.pop(id)?; Ok(V::Null) }
-            "pop_seed" => { self.pop_seed(id, a["seed"].clone()); Ok(V::Null) }
+            "pop_seed" => { self.pop_seed(id, a["seed"].clone())?; Ok(V::Null) }
             "pop_look" => { self.pop_look(id, a["look"].clone()); Ok(V::Null) }
             "pop_leave" => { self.leave(id); Ok(V::Null) }
             "pop_size" => { self.fast("size", &a); self.event(json!({"ev":"popsize","id":id,"cols":a["cols"],"rows":a["rows"]})); Ok(V::Null) }

@@ -17,7 +17,7 @@ impl Core {
         self.event(json!({"ev":"popping","id":id})); Ok(())
     }
     /// What the new window starts from: the title, the look and the history as text.
-    pub(crate) fn pop_seed(&self, id: u32, seed: V) { if let Some(v) = lock(&self.views).get_mut(&id) { v.seed = seed } }
+    pub(crate) fn pop_seed(&self, id: u32, seed: V) -> Result<()> { lock(&self.views).get_mut(&id).ok_or_else(|| anyhow!("That terminal is closed"))?.seed = seed; Ok(()) }
     /// The theme, font or highlighting changed.
     pub(crate) fn pop_look(&self, id: u32, look: V) {
         if let Some(e) = lock(&self.views).get(&id).and_then(|v| v.emit.as_ref()) { e(0, json!({"ev":"look","look":look}).to_string().as_bytes()) }
