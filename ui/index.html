@@ -191,7 +191,7 @@ input[type=range]{appearance:none;-webkit-appearance:none;height:20px;background
 <style>
 /* Hatch design draft. One scale for everything, flat surfaces, the terminal first.
    Type 11 / 12 / 13 / 17. Corners 5 / 7 / 10. Controls 24 / 28. Space 4 / 8 / 12 / 16. */
-:root{--term:#111316;--chrome:#1B1D21;--raise:#24272C;--panel:#222429;--pop:#26292F;--side:#1B1D21;--ink:#ECEDEF;--soft:#9BA1AB;--line:#2E3137;--fill:#24272C;--on:#31353C;--well:#15171A;--sel:#243A5C;--acc:#5AA2FF;--fillb:#1F6FEB;--root:#E5A84B;--bad:#F2776D;--ok:#54C07A;--dirc:#A8C7F5;--rim:none;--r1:6px;--r2:6px;--r3:10px}
+:root{--term:#000;--chrome:#1B1D21;--raise:#24272C;--panel:#222429;--pop:#26292F;--side:#1B1D21;--ink:#ECEDEF;--soft:#9BA1AB;--line:#2E3137;--fill:#24272C;--on:#31353C;--well:#15171A;--sel:#243A5C;--acc:#5AA2FF;--fillb:#1F6FEB;--root:#E5A84B;--bad:#F2776D;--ok:#54C07A;--dirc:#A8C7F5;--rim:none;--r1:6px;--r2:6px;--r3:10px}
 :root[data-look=light]{--term:#FFF;--chrome:#F1F2F4;--raise:#FFF;--panel:#F7F8F9;--pop:#FFF;--side:#F1F2F4;--ink:#1B1D21;--soft:#5A606A;--line:#DDE0E4;--fill:#EDEFF2;--on:#E2E5E9;--well:#EDEFF2;--sel:#D6E6FD;--acc:#1760CF;--fillb:#1F6FEB;--root:#8F5B00;--bad:#C3281C;--ok:#1C7A3E;--dirc:#1B4E96}
 
 body,body.solid{background:var(--chrome)!important}
@@ -298,9 +298,9 @@ main{gap:0}
 :root.glass #app{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
 :root.glass #box{background:transparent}
 
-/* light: gray window, white cards, lines you can see */
-:root[data-look=light]{--term:#ECEDF0;--chrome:#E1E3E8;--raise:#FFF;--panel:#FFF;--pop:#FFF;--side:#F6F7F9;--ink:#14171C;--soft:#474E59;--line:#C6CAD2;--fill:#E6E8EC;--on:#D3D7DE;--well:#E2E4E9;--sel:#C8DDFD}
-:root[data-look=light] :is(.card,.listv,.box,#lb .words,.gridv .srv,.sp){box-shadow:0 1px 2px rgba(0,0,0,.09)}
+/* light: white page, gray bars, lines you can see */
+:root[data-look=light]{--term:#FFF;--chrome:#E1E3E8;--raise:#FFF;--panel:#FFF;--pop:#FFF;--side:#F6F7F9;--ink:#14171C;--soft:#474E59;--line:#C6CAD2;--fill:#E6E8EC;--on:#D3D7DE;--well:#E2E4E9;--sel:#C8DDFD}
+:root[data-look=light] :is(.card,.listv,.box,#lb .words,.gridv .srv,.sp){box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(0,0,0,.09)}
 :root[data-look=light] #tabs .tab.on{background:#FFF;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 :root[data-look=light] :is(.hunt,.field,.cr,#pi){background-color:#FFF}
 :root[data-look=light] .box :is(.field,.cmds){background-color:#F1F2F5!important}
@@ -769,6 +769,8 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 #tabs .tab.done .gi{color:#FF9F43!important;filter:drop-shadow(0 0 3px #FF9F43)}
 :root[data-look=light] #tabs .tab.done .dot{background:#D9660A;box-shadow:0 0 0 3px color-mix(in srgb,#D9660A 40%,transparent)}
 :root[data-look=light] #tabs .tab.done .gi{color:#D9660A!important;filter:drop-shadow(0 0 3px #D9660A)}
+/* Cmd+A in a server form selects what is typed, not the labels */
+#sheet:has(.form){user-select:none;-webkit-user-select:none}#sheet:has(.form) :is(input,textarea){user-select:text;-webkit-user-select:text}
 /* text under the name pill shows through */
 .pane.under:not(.scrolling):not(.out) .pname:not(:hover){opacity:.1}
 /* a large file, drawn by CodeMirror: the same letters and colors as the text box. !important beats its own themes. */

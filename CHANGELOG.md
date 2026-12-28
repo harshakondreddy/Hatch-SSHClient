@@ -7,6 +7,9 @@
 - A file upload or download that is cut off keeps what arrived, and Resume carries on from there. Not for servers that only have SCP, or for copies from one server to another: those start again
 - A terminal can move to a window of its own: right-click its tab, or Window in the menu bar. Closing that window brings it back
 - Tabs you have not looked at for 5 minutes sleep to save memory. They stay connected and wake at once. Settings > Appearance turns it off
+- Cmd+A in a server form no longer highlights the labels.
+- Dark mode is pure black and light mode pure white by default, in the terminal and behind the screens. A color scheme picked by hand stays.
+- Settings > Highlighting: the built-in highlighting can be filled or colored text only, like your own words.
 
 ## 0.4.5
 

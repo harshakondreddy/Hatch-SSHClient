@@ -14,7 +14,7 @@ if (!seed) close(); else {
   document.title = seed.name; document.documentElement.style.setProperty('--bg', seed.options.theme.background); Object.assign(COLORS, seed.colors);
   // At the old size first, so the history lands as it was. The fit after it keeps the lines in view.
   term = new Terminal({allowProposedApi: true, rightClickSelectsWord: false, scrollback: seed.scrollback, ...seed.options, cols: seed.cols, rows: seed.rows}); const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('term'));
-  marks = attach(term, () => ({on: seed.marks, own: seed.own, builtIn: BUILT_IN.filter(b => seed.rules[b.name]?.on !== false).map(b => ({...b, color: seed.rules[b.name]?.color ?? b.color})), pop: false}));
+  marks = attach(term, () => ({on: seed.marks, own: seed.own, builtIn: BUILT_IN.filter(b => seed.rules[b.name]?.on !== false).map(b => ({...b, color: seed.rules[b.name]?.color ?? b.color, back: !!seed.fill})), pop: false}));
   const resize = () => { try { fit.fit() } catch {} }; let told = '';
   const tell = () => { const s = `${term.cols}x${term.rows}`; if (s !== told) { told = s; api('pop_size', {id, cols: term.cols, rows: term.rows}).catch(() => {}) } };
   term.write(seed.text, () => { resize(); term.onResize(tell); tell(); term.scrollToBottom() }); early.forEach(d => term.write(d)); early = [];
