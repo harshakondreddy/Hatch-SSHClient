@@ -31,7 +31,14 @@ const TAIL: u64 = 64 << 10;
 async fn bytes_at<R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin>(f: &mut R, at: u64, k: u64) -> Option<Vec<u8>> { f.seek(SeekFrom::Start(at)).await.ok()?; let mut b = vec![0; k as usize]; f.read_exact(&mut b).await.ok()?; Some(b) }
 /// How much of the half written copy can be kept: all of it, if its end is the same as the source at that place.
 async fn kept<A, B>(half: &mut A, have: u64, source: &mut B, len: u64) -> Option<u64> where A: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin, B: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin {
-    if have == 0 || have > len { return None } let k = have.min(TAIL); (bytes_at(half, have - k, k).await? == bytes_at(source, have - k, k).await?).then_some(have)
+    if have == 0 || have > len { return None } let k = have.min(TAIL);
+    (bytes_at(half, have - k, k).await? == bytes_at(source, have - k, k).await? && bytes_at(half, 0, k).await? == bytes_at(source, 0, k).await?).then_some(have)
+}
+/// An upload has several writes on the way at once, so one that failed can leave a hole this far behind the end.
+const IN_FLIGHT: u64 = 1 << 20;
+/// A file arrived: forget what was kept for it in this folder. A half kept for another folder stays.
+fn arrived(core: &Core, host: &str, source: &str, into: &str) {
+    let mut h = lock(&core.halves); h.retain(|k, v| !(under(k, host, source) && k.rsplit('\0').next().is_some_and(|to| to.starts_with(into)) && v.part.is_none() | k.starts_with("n\0")));
 }
 /// Forgets what was kept for these sources. Local halves go now, ones on a server when its files are opened next.
 pub fn discard(core: &Core, host: &str, sources: &[&str]) {
@@ -115,11 +122,20 @@ async fn run(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
         "rename" => { let to = s(a, "to").to_string(); if f.symlink_metadata(to.clone()).await.is_ok() { bail!("That name is taken") } f.rename(path, to).await.map_err(ftp)?; V::Null }
         "chmod" => { let mut m = f.metadata(path.clone()).await.map_err(ftp)?; let new = a["mode"].as_u64().context("no mode")? as u32 & 0o7777; m.permissions = Some(m.permissions.unwrap_or(0) & !0o7777 | new); m.size = None; m.uid = None; m.gid = None; m.atime = None; m.mtime = None; f.set_metadata(path, m).await.map_err(ftp)?; V::Null }
         "rm" => { if PROTECTED.contains(&path.trim_end_matches('/')) { bail!("This folder is protected in the app") } remove(&f, path).await?; V::Null }
-        "upload" => { let dir = path; let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += put(core, &f, (&c.host.id, a["root"] == true), PathBuf::from(p), dir.clone()).await?; discard(core, &c.host.id, &[p]) } json!(n) }
+        "upload" => { let dir = path; let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += put(core, &f, (&c.host.id, a["root"] == true), PathBuf::from(p), dir.clone()).await?; }
+            for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { arrived(core, &c.host.id, p, &dir) } json!(n) }
         "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => PathBuf::from(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { // A resumed download goes to the name it had, not to a new one beside it.
             let (who, name) = ((c.host.id.as_str(), a["root"] == true), key("n", &c.host.id, a["root"] == true, p, &to.to_string_lossy()));
-            let before = lock(&core.halves).get(&name).and_then(|h| h.part.clone()).filter(|_| again()); let t = match before { Some(x) => Promise(PathBuf::from(x)), None => promise(&to, base(p)) };
-            lock(&core.halves).insert(name, Half { part: Some(t.0.to_string_lossy().into_owned()), stamp: (0, 0) }); take(core, &f, who, p.to_string(), t.0.clone()).await?; discard(core, &c.host.id, &[p]); at.push(t.0.clone()) } json!(at) }
+            let before = lock(&core.halves).get(&name).and_then(|h| h.part.clone()).filter(|_| again());
+            // Names that a cut download still has to arrive under are not given away.
+            let reserved: std::collections::HashSet<String> = lock(&core.halves).iter().filter(|(k, _)| k.starts_with("n\0")).filter_map(|(_, h)| h.part.as_ref().map(|p| p.to_lowercase())).collect();
+            let t = match before { Some(x) => {
+                    // Something else has that name by now: the resumed file goes beside it, never over it.
+                    let done = lock(&core.halves).get(&key("d", who.0, who.1, p, &x)).is_some_and(|h| h.part.is_none());
+                    if done || !fs::metadata(&x).await.is_ok_and(|m| !m.is_dir()) { Promise(PathBuf::from(x)) } else { let t = promise(&to, base(p), &reserved); let mut h = lock(&core.halves); if let Some(half) = h.remove(&key("d", who.0, who.1, p, &x)) { h.insert(key("d", who.0, who.1, p, &t.0.to_string_lossy()), half); } t } }
+                None => promise(&to, base(p), &reserved) };
+            lock(&core.halves).insert(name, Half { part: Some(t.0.to_string_lossy().into_owned()), stamp: (0, 0) }); take(core, &f, who, p.to_string(), t.0.clone()).await?; at.push(t.0.clone()) }
+            for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { arrived(core, &c.host.id, p, &to.to_string_lossy()) } json!(at) }
         _ => bail!("unknown") })
 }
 /// The same commands on a server without SFTP.
@@ -133,7 +149,7 @@ async fn shell(core: &Core, f: &Shell<'_>, cmd: &str, path: String, a: &V) -> Re
         "chmod" => { f.chmod(&path, a["mode"].as_u64().context("no mode")? as u32 & 0o7777).await?; V::Null }
         "rm" => { if PROTECTED.contains(&path.trim_end_matches('/')) { bail!("This folder is protected in the app") } f.remove(&path).await?; V::Null }
         "upload" => { let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += f.put(PathBuf::from(p), path.clone()).await? } json!(n) }
-        "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => PathBuf::from(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { let t = promise(&to, base(p)); f.take(p.to_string(), &t.0).await?; at.push(t.0.clone()) } json!(at) }
+        "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => PathBuf::from(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { let t = promise(&to, base(p), &Default::default()); f.take(p.to_string(), &t.0).await?; at.push(t.0.clone()) } json!(at) }
         _ => bail!("unknown") })
 }
 async fn remove(f: &SftpSession, p: String) -> Result<()> { let m = f.symlink_metadata(p.clone()).await.map_err(ftp)?; if m.is_dir() && !m.is_symlink() { for e in f.read_dir(p.clone()).await.map_err(ftp)? { Box::pin(remove(f, join(&p, &e.file_name()))).await? } f.remove_dir(p).await.map_err(ftp) } else { f.remove_file(p).await.map_err(ftp) } }
@@ -144,12 +160,12 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
     // A symlink stays a symlink: the file it points to gets the new content.
     if f.metadata(to.clone()).await.is_ok_and(|m| m.is_dir()) { bail!("A folder with the name {name} is already there") }
     if f.symlink_metadata(to.clone()).await.is_ok_and(|m| m.is_symlink()) && let Ok(real) = f.canonicalize(to.clone()).await { to = real.to_string() }
-    let id = key("u", who.0, who.1, &from.to_string_lossy(), &to); let stamp = (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs()));
+    let id = key("u", who.0, who.1, &from.to_string_lossy(), &to); let stamp = (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64));
     let mut r = fs::File::open(&from).await?; let (mut part, mut have) = (None, 0);
     let old = lock(&core.halves).remove(&id);
     match old {
-        Some(h) if again() && h.stamp == stamp && h.part.is_none() && f.metadata(to.clone()).await.is_ok_and(|x| x.size == Some(m.len())) => { lock(&core.halves).insert(id, h); return Ok(1) }
-        Some(Half { part: Some(p), stamp: s }) => { if again() && s == stamp && let Ok(x) = f.metadata(p.clone()).await && let Ok(mut h) = f.open(p.clone()).await && let Some(k) = kept(&mut h, x.size.unwrap_or(0), &mut r, m.len()).await { part = Some(p); have = k } else { let _ = f.remove_file(p).await; } }
+        Some(h) if again() && h.stamp == stamp && h.part.is_none() && f.metadata(to.clone()).await.is_ok() => { lock(&core.halves).insert(id, h); return Ok(1) }
+        Some(Half { part: Some(p), stamp: s }) => { if again() && s == stamp && let Ok(x) = f.metadata(p.clone()).await && let Ok(mut h) = f.open(p.clone()).await && let Some(k) = kept(&mut h, x.size.unwrap_or(0).saturating_sub(IN_FLIGHT), &mut r, m.len()).await { part = Some(p); have = k } else { let _ = f.remove_file(p).await; } }
         _ => {} }
     r.seek(SeekFrom::Start(have)).await?;
     let (part, mut w) = match part { Some(p) => { let mut w = f.open_with_flags(p.clone(), OpenFlags::WRITE).await.map_err(ftp)?; w.seek(SeekFrom::Start(have)).await?; (p, w) } None => { let p = beside(&to, &format!(".{}.part", &crate::nonce()[..6])); let w = f.create(p.clone()).await.map_err(ftp)?; private(f, &p).await; (p, w) } };
@@ -159,7 +175,7 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
         // Stopped by hand, or nothing arrived: take it away. Cut off: keep it, so Resume can carry on.
         if check(core).is_err() || n == 0 { if f.remove_file(part.clone()).await.is_err() { lock(&core.parts).push((who.0.into(), who.1, part)) } return Err(e) }
         lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) }
-    let old = f.metadata(to.clone()).await.ok(); if !f.posix_rename(part.clone(), to.clone()).await.unwrap_or(false) { let _ = f.remove_file(to.clone()).await; if let Err(e) = f.rename(part.clone(), to.clone()).await { let _ = f.remove_file(part).await; return Err(ftp(e)) } }
+    let old = f.metadata(to.clone()).await.ok(); if !f.posix_rename(part.clone(), to.clone()).await.unwrap_or(false) { let _ = f.remove_file(to.clone()).await; if let Err(e) = f.rename(part.clone(), to.clone()).await { let e = ftp(e); if e.to_string() == "Permission denied" { let _ = f.remove_file(part).await; return Err(e) } lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) } }
     // The old owner and group come back. Only root can do this, and it goes before the mode because chown clears bits.
     if let Some(o) = &old && let Ok(mut x) = f.metadata(to.clone()).await && (x.uid, x.gid) != (o.uid, o.gid) { x.uid = o.uid; x.gid = o.gid; x.permissions = None; x.size = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to.clone(), x).await; }
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let mode = old.and_then(|m| m.permissions).unwrap_or(m.permissions().mode() & 0o777) & 0o7777; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o7777 | mode); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to, x).await; } }
@@ -178,7 +194,7 @@ pub(crate) async fn keep_mode(at: &Path, mode: u32) {
 static PROMISED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 struct Promise(PathBuf);
 impl Drop for Promise { fn drop(&mut self) { lock(&PROMISED).remove(&self.0.to_string_lossy().to_lowercase()); } }
-fn promise(d: &Path, n: &str) -> Promise { let mut held = lock(&PROMISED); let p = pick(d, n, |p| p.exists() || held.contains(&p.to_string_lossy().to_lowercase())); held.insert(p.to_string_lossy().to_lowercase()); Promise(p) }
+fn promise(d: &Path, n: &str, reserved: &std::collections::HashSet<String>) -> Promise { let mut held = lock(&PROMISED); let p = pick(d, n, |p| { let k = p.to_string_lossy().to_lowercase(); p.exists() || held.contains(&k) || reserved.contains(&k) }); held.insert(p.to_string_lossy().to_lowercase()); Promise(p) }
 pub(crate) fn free(d: &Path, n: &str) -> PathBuf { pick(d, n, |p| p.exists()) }
 fn pick(d: &Path, n: &str, taken: impl Fn(&Path) -> bool) -> PathBuf { let n = n.replace(['/', '\0'], "_"); let p = d.join(&n); if !taken(&p) { return p } let (a, b) = match n.rsplit_once('.') { Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")), _ => (n, String::new()) }; (2..).map(|i| d.join(format!("{a} {i}{b}"))).find(|p| !taken(p)).unwrap() }
 /// `who` is the host and whether as root. An empty host means nothing is kept (a copy between two servers).
@@ -188,13 +204,13 @@ async fn take(core: &Core, f: &SftpSession, who: (&str, bool), from: String, to:
     if m.is_dir() { fs::create_dir_all(&to).await?; if let Some(p) = m.permissions { keep_mode(&to, p | 0o700).await } let mut seen = std::collections::HashSet::new(); for e in f.read_dir(from.clone()).await.map_err(ftp)? { let n = e.file_name().to_string(); if n.contains('/') || n == ".." { continue }
         let link = e.metadata().is_symlink();
         if link { if !f.metadata(join(&from, &n)).await.is_ok_and(|m| m.is_regular()) { continue } } else if !(e.metadata().is_dir() || e.metadata().is_regular()) { continue }
-        let mut at = to.join(&n); if !seen.insert(n.to_lowercase()) { at = free(&to, &n) }
+        let at = pick(&to, &n, |p| seen.contains(&base(&p.to_string_lossy()).to_lowercase())); seen.insert(base(&at.to_string_lossy()).to_lowercase());
         if let Err(x) = Box::pin(take(core, f, who, join(&from, &n), at)).await { if !n.contains('\u{fffd}') { return Err(x) } } } return Ok(()) }
     let (name, len) = (base(&from).to_string(), m.size.unwrap_or(0)); let id = key("d", who.0, who.1, &from, &to.to_string_lossy()); let stamp = (len, m.mtime.unwrap_or(0) as u64);
     let mut r = f.open(from).await.map_err(ftp)?; let (mut part, mut have) = (None, 0);
     let old = lock(&core.halves).remove(&id);
     match old {
-        Some(h) if again() && h.stamp == stamp && h.part.is_none() && fs::metadata(&to).await.is_ok_and(|x| x.len() == len) => { lock(&core.halves).insert(id, h); return Ok(()) }
+        Some(h) if again() && h.stamp == stamp && h.part.is_none() && fs::metadata(&to).await.is_ok() => { lock(&core.halves).insert(id, h); return Ok(()) }
         Some(Half { part: Some(p), stamp: s }) => { if again() && s == stamp && let Ok(x) = fs::metadata(&p).await && let Ok(mut h) = fs::File::open(&p).await && let Some(k) = kept(&mut h, x.len(), &mut r, len).await { part = Some(PathBuf::from(p)); have = k } else { let _ = fs::remove_file(p).await; } }
         _ => {} }
     r.seek(SeekFrom::Start(have)).await?;
