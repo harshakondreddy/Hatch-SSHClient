@@ -79,7 +79,7 @@ impl Shell<'_> {
     pub async fn put(&self, from: PathBuf, dir: String) -> Result<u32> {
         let name = from.file_name().ok_or(anyhow!("no name"))?.to_string_lossy().into_owned(); let to = files::join(&dir, &name); let m = fs::metadata(&from).await?;
         files::check(self.core)?;
-        if m.is_dir() { #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let q = quote(&to); let _ = self.run(&format!("[ -d {q} ] || {{ mkdir -p -- {q} && chmod {:o} {q}; }}", m.permissions().mode() & 0o777 | 0o700)).await?; } let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { if fs::metadata(e.path()).await.is_err() { continue } n += Box::pin(self.put(e.path(), to.clone())).await? } return Ok(n) }
+        if m.is_dir() { #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let q = quote(&to); let _ = self.run(&format!("[ -d {q} ] || {{ mkdir -p -- {q} && chmod {:o} {q}; }}", m.permissions().mode() & 0o777 | 0o700)).await?; } let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { if let Err(x) = fs::metadata(e.path()).await { if x.kind() == std::io::ErrorKind::NotFound { continue } return Err(x.into()) } n += Box::pin(self.put(e.path(), to.clone())).await? } return Ok(n) }
         #[cfg(unix)] let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode() & 0o777) };
         let mut t = Instant::now(); let (core, len, mut n) = (self.core, m.len(), 0);
         let r = self.feed(&Self::receive(&to, len, mode), fs::File::open(&from).await?, |k| { n = k; files::progress(core, &name, true, k, len, &mut t, false) }).await;

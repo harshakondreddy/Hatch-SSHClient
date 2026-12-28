@@ -18,6 +18,8 @@
 - Duplicate tab, Shift-click in SFTP and renamed SFTP sessions behave as expected.
 - A file that has stray old-Mac line endings opens read only, so saving cannot change them.
 - Security: a file or folder name with control characters can no longer run commands in the terminal. A sudo password question is withdrawn once sudo stops waiting, so the password cannot land in the shell. A stray byte in known_hosts no longer hides a changed server key or empties the file. Files being saved or uploaded are private until they are whole.
+- Kubernetes: secret values stay covered when you switch kind while they load, late answers no longer replace newer ones or pop up after you leave, slow clusters no longer run out of connections, and k3s works for shells and live logs.
+- Under load: tunnels survive running out of open files, a tab closes during a large paste and stops its program, and tabs closed while connecting leave nothing open.
 - A read-only file is refused without leaving a copy behind. Auto-reconnect keeps trying behind a jump host. Logging in as root works without sudo. An output you want to read stays after leaving root. Folder uploads pass over broken links, folder permissions are kept, Open in Vim keeps root, and ~ works in the path box.
 - Small windows and long names: Kubernetes counts, long user names beside files and SFTP, the SSH key type, split tab names and typed addresses are no longer cut.
 

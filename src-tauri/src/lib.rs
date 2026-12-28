@@ -48,7 +48,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().u
 /// passphrase only while that is true.
 fn shown(mut v: V) -> V {
     for sheet in ["Hosts", "Logins"] { for r in v[sheet].as_array_mut().into_iter().flatten() { let Some(m) = r.as_object_mut() else { continue };
-        if m.remove("password").is_some_and(|p| p != "") { m.insert("pw".into(), json!("yes")); } else { m.remove("pw"); } } }
+        let pw = m.remove("password"); m.retain(|k, _| !k.starts_with("password "));
+        if pw.is_some_and(|p| p != "") { m.insert("pw".into(), json!("yes")); } else { m.remove("pw"); } } }
     for l in v["Logins"].as_array_mut().into_iter().flatten() {
         let id = s(l, "id").to_string(); let Some(m) = l.as_object_mut() else { continue };
         if !secrets::held(&format!("login:{id}:phrase")) { m.remove("phrase"); }

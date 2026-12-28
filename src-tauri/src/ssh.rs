@@ -48,7 +48,9 @@ fn known_text(c: &Core) -> Result<String> {
 }
 fn save_known(c: &Core, h: &Host, k: &PublicKey, replace: bool) -> Result<()> {
     let p = known_path(c); let d = p.parent().unwrap(); if !d.exists() { std::fs::create_dir_all(d)?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?; } }
-    let p = std::fs::canonicalize(&p).unwrap_or(p); // a link into a dotfiles folder stays a link
+    // A link into a dotfiles folder stays a link, also while its file is not there yet.
+    let p = std::fs::canonicalize(&p).or_else(|_| std::fs::read_link(&p).map(|t| d.join(t))).unwrap_or(p);
+    if std::fs::metadata(&p).is_ok_and(|m| !m.is_file()) { return Ok(()) } // /dev/null: keys are not to be kept
     let raw = match std::fs::read(&p) { Ok(b) => b, Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![], Err(e) => return Err(e.into()) };
     let mut lines: Vec<&[u8]> = raw.split_inclusive(|b| *b == b'\n').collect();
     if replace { std::fs::write(p.with_extension("old"), &raw)?; let mut bad = vec![]; loop { let left: String = lines.iter().enumerate().map(|(i, l)| if bad.contains(&i) { "\n".into() } else { String::from_utf8_lossy(l).into_owned() }).collect();
@@ -88,7 +90,7 @@ impl client::Handler for Handler {
 fn plain(e: anyhow::Error, h: &Host) -> anyhow::Error { let t = format!("{e:#}"); let l = t.to_lowercase();
     if l.contains("refused") && l.contains("connection") { anyhow!("{} refused the connection on port {}", h.addr, h.port) } else if l.contains("lookup") || l.contains("nodename") || l.contains("name or service") || l.contains("no address") { anyhow!("Cannot find a server called {}", h.addr) } else if l.contains("no route") || l.contains("unreachable") { anyhow!("Cannot reach {}. Check your network or VPN", h.addr) } else if l.contains("no common") { anyhow!("{} only offers old encryption this app does not use. {t}", h.name) } else { e } }
 
-fn same(a: &Host, b: &Host) -> bool { a.addr == b.addr && a.port == b.port && a.user == b.user && a.key == b.key && a.jump == b.jump && a.proxy == b.proxy && a.login == b.login && a.pasted == b.pasted && a.forward == b.forward && a.files == b.files && a.root == b.root && (a.password.is_empty() || a.password == b.password) }
+pub(crate) fn same(a: &Host, b: &Host) -> bool { a.addr == b.addr && a.port == b.port && a.user == b.user && a.key == b.key && a.jump == b.jump && a.proxy == b.proxy && a.login == b.login && a.pasted == b.pasted && a.forward == b.forward && a.files == b.files && a.root == b.root && (a.password.is_empty() || a.password == b.password) }
 /// The shared connection to a server. Opens it when there is none.
 pub async fn get(core: &Arc<Core>, host: &Host) -> Result<Arc<Conn>> {
     let slot = core.conns.lock().await.entry(host.id.clone()).or_default().clone(); let mut slot = slot.lock().await;
@@ -313,7 +315,7 @@ pub async fn many(core: &Arc<Core>, a: &V) -> Result<V> {
     let (cmd, root, run) = (s(a, "cmd").to_string(), a["root"] == true, a["run"].clone());
     for id in a["hosts"].as_array().context("no servers")?.iter().filter_map(|x| x.as_str().map(String::from)) { let (core, cmd, run) = (core.clone(), cmd.clone(), run.clone());
         tokio::spawn(async move { let up = async { let h = core.host(&id)?; get(&core, &h).await }.await; let work = async { let c = up?; let _held = hold(&c);
-                if !root { return exec(&c.h, &cmd).await } let ch = c.as_root(&core, &cmd).await?; output(&c.h, ch).await };
+                if !root { return match exec(&c.h, &cmd).await { Err(e) if e.to_string().contains("open channel") => { let other = another(&core, &c.host.clone(), &c).await?; let _held = hold(&other); exec(&other.h, &cmd).await } r => r } } let ch = c.as_root(&core, &cmd).await?; output(&c.h, ch).await };
             let r: Result<(String, u32)> = tokio::time::timeout(Duration::from_secs(180), work).await.unwrap_or_else(|_| Err(anyhow!("No answer in 3 minutes")));
             core.event(match r { Ok((o, c)) => json!({"ev":"many","run":run,"host":id,"out":o.trim_end(),"code":c}), Err(e) => json!({"ev":"many","run":run,"host":id,"out":e.to_string(),"code":-1}) }); release(&core, &id).await }); }
     Ok(V::Null)

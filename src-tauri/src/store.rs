@@ -33,12 +33,15 @@ fn load(p: &Path) -> Result<Book> {
         let mut it = r.rows().map(|r| r.iter().map(text).collect::<Vec<_>>());
         let mut s = Sheet { head: it.next().unwrap_or_default(), ..Default::default() };
         // Two columns with one heading are both kept: the second becomes "name 2".
-        for i in 1..s.head.len() { let h = s.head[i].clone(); if !h.is_empty() && s.head[..i].contains(&h) { s.head[i] = (2..).map(|k| format!("{h} {k}")).find(|x| !s.head.contains(x)).unwrap() } }
+        let mut twins = vec![];
+        for i in 1..s.head.len() { let h = s.head[i].clone(); if !h.is_empty() && s.head[..i].contains(&h) { s.head[i] = (2..).map(|k| format!("{h} {k}")).find(|x| !s.head.contains(x)).unwrap(); twins.push((h, s.head[i].clone())) } }
         let all: Vec<Vec<String>> = it.filter(|r| r.iter().any(|c| !c.is_empty())).collect();
         // A column typed by hand without a heading gets one, so a save does not drop it.
         for i in 0..all.iter().map(Vec::len).max().unwrap_or(0) { if s.head.get(i).is_none_or(|h| h.is_empty()) && all.iter().any(|r| r.get(i).is_some_and(|c| !c.is_empty())) { while s.head.len() <= i { s.head.push(String::new()) } s.head[i] = format!("column {}", i + 1) } }
         for cells in all {
             let mut row: Row = s.head.iter().cloned().zip(cells).filter(|(h, v)| !h.is_empty() && !v.is_empty()).collect();
+            // Filled in only under the second heading: it is the value.
+            for (h, two) in &twins { if !row.contains_key(h) && let Some(v) = row.remove(two) { row.insert(h.clone(), v); } }
             // A row typed by hand has no id yet. Two rows with the same id come from copy and paste.
             let id = row.get("id").filter(|i| !i.is_empty() && !s.rows.contains_key(*i)).cloned().unwrap_or_else(|| {
                 // Made from the row itself, so it is the same at every read until it is saved.

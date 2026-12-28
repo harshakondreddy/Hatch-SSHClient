@@ -59,7 +59,7 @@ async fn within<T>(f: impl Future<Output = Result<T>>) -> Result<T> { tokio::tim
 fn owned(b: Vec<u8>) -> String { String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()) }
 /// The connection a connected cluster keeps, so each look does not log in again.
 async fn connection(core: &Arc<Core>, id: &str, host: &str) -> Result<Arc<Conn>> {
-    if let Some(c) = lock(&core.kube).get(id) && !c.h.is_closed() && c.host.id == host { return Ok(c.clone()) }
+    if let Some(c) = lock(&core.kube).get(id) && !c.h.is_closed() && c.host.id == host && core.host(host).is_ok_and(|h| crate::ssh::same(&c.host, &h)) { return Ok(c.clone()) }
     let h = core.host(host).map_err(|_| anyhow!("The server of this cluster is no longer in your list"))?;
     let key = format!("kube:{id}"); let turn = lock(&core.turns).get(&key).copied();
     let c = ssh::get(core, &h).await?;
@@ -68,9 +68,11 @@ async fn connection(core: &Arc<Core>, id: &str, host: &str) -> Result<Arc<Conn>>
     lock(&core.kube).insert(id.into(), c.clone()); Ok(c)
 }
 async fn server(core: &Arc<Core>, id: &str, host: &str, config: &str, a: &[String]) -> Result<(String, String, u32, String)> {
+    static LOOKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4); // sshd allows ten sessions
+    let _turn = LOOKS.acquire().await?;
     let c = connection(core, id, host).await?;
     // kubeadm and k3s keep the admin kubeconfig in their own places, and k3s has kubectl inside itself.
-    let mut line = "export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; if [ -z \"$KUBECONFIG\" ] && [ ! -r \"$HOME/.kube/config\" ]; then for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do if [ -r \"$f\" ]; then export KUBECONFIG=\"$f\"; break; fi; done; fi; k=kubectl; if ! command -v kubectl >/dev/null 2>&1; then command -v k3s >/dev/null 2>&1 || exit 127; k='k3s kubectl'; fi; $k".to_string();
+    let mut line = "export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; if [ -z \"$KUBECONFIG\" ] && [ ! -r \"$HOME/.kube/config\" ]; then for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do if [ -r \"$f\" ]; then export KUBECONFIG=\"$f\"; break; fi; done; fi; k=kubectl; if ! command -v kubectl >/dev/null 2>&1; then command -v k3s >/dev/null 2>&1 || exit 127; k='k3s kubectl'; fi; command -v timeout >/dev/null 2>&1 && k=\"timeout 60 $k\"; $k".to_string();
     for x in a { line.push(' '); line += &quote(x); }
     if !config.is_empty() { line += &format!(" --kubeconfig={}", match config.strip_prefix("~/") { Some(r) => format!("\"$HOME\"/{}", quote(r)), None => quote(config) }); }
     let cmd = format!("sh -c {}", quote(&line));

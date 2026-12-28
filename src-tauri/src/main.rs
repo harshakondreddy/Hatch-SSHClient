@@ -36,6 +36,8 @@ fn menu(h: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn main() {
+    // A Mac app starts with room for 256 open files, which a busy tunnel or many terminals use up.
+    #[cfg(unix)] unsafe { let mut l = std::mem::zeroed::<libc::rlimit>(); if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 { l.rlim_cur = l.rlim_max.min(8192); libc::setrlimit(libc::RLIMIT_NOFILE, &l); } }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|h, _, _| if let Some(w) = h.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }))
         .plugin(tauri_plugin_dialog::init())

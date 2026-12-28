@@ -1,6 +1,6 @@
 //! Tunnels: local, remote and SOCKS. They listen on this Mac only.
 use crate::{Core, lock, ssh::{self, Conn}};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value as V, json};
 use std::sync::Arc;
 use tokio::{io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional}, net::{TcpListener, TcpStream}, task::JoinHandle};
@@ -21,7 +21,7 @@ pub async fn lost(core: &Core, host: &str) {
 }
 fn serve(core: &Arc<Core>, id: &str, host: &ssh::Host, l: TcpListener, c: Arc<Conn>, to: Option<(String, u16)>) -> JoinHandle<()> {
     let (core2, tid, h2) = (core.clone(), id.to_string(), host.clone());
-    tokio::spawn(async move { let mut c = c; while let Ok((s, _)) = l.accept().await { let _ = s.set_nodelay(true); if c.h.is_closed() { match ssh::get(&core2, &h2).await { Ok(n) => c = n, Err(e) => { core2.event(json!({"ev":"tunnel","id":tid,"error":e.to_string()})); continue } } } let (c, to) = (c.clone(), to.clone()); tokio::spawn(async move { let _ = match to { Some((h, p)) => pipe(c, s, h, p).await, None => socks(c, s).await }; }); } })
+    tokio::spawn(async move { let mut c = c; loop { let Ok((s, _)) = l.accept().await else { tokio::time::sleep(std::time::Duration::from_millis(200)).await; continue }; let _ = s.set_nodelay(true); if c.h.is_closed() { match ssh::get(&core2, &h2).await { Ok(n) => c = n, Err(e) => { core2.event(json!({"ev":"tunnel","id":tid,"error":e.to_string()})); continue } } } let (c, to) = (c.clone(), to.clone()); tokio::spawn(async move { let _ = match to { Some((h, p)) => pipe(c, s, h, p).await, None => socks(c, s).await }; }); } })
 }
 /// "http://name:port/path" as name, port and what stands before and after them.
 fn split(url: &str) -> Option<(&str, String, u16, &str)> {
@@ -37,9 +37,12 @@ pub async fn link(core: &Arc<Core>, host: &str, url: &str) -> Result<V> {
     let own = name == "localhost" || name == "0.0.0.0" || name == "::1" || name == "::" || name.starts_with("127.");
     if !own && matches!(tokio::time::timeout(std::time::Duration::from_millis(1500), TcpStream::connect((name.as_str(), port))).await, Ok(Ok(_))) { return Ok(json!({"url":url,"through":false})) }
     if name == "0.0.0.0" || name == "::" { name = "127.0.0.1".into() }
-    let id = format!("link:{host}:{name}:{port}"); let mut all = core.tunnels.lock().await;
+    let id = format!("link:{host}:{name}:{port}");
+    // Connected before the list of tunnels is locked: closing any terminal needs that list.
+    let ready = if core.tunnels.lock().await.get(&id).and_then(|r| r.port).is_some() { None } else { let h = core.host(host)?; let c = ssh::get(core, &h).await?; Some((h, c)) };
+    let mut all = core.tunnels.lock().await;
     let local = match all.get(&id).and_then(|r| r.port) { Some(p) => p, None => {
-        let h = core.host(host)?; let c = ssh::get(core, &h).await?;
+        let (h, c) = match ready { Some(x) => x, None => bail!("The tunnel was just closed. Click the link again") };
         let l = match TcpListener::bind(("127.0.0.1", port)).await { Ok(l) if port >= 1024 => l, _ => TcpListener::bind(("127.0.0.1", 0)).await? }; let local = l.local_addr()?.port();
         let task = serve(core, &id, &h, l, c, Some((name, port))); all.insert(id.clone(), Running { host: h.id, task: Some(task), remote: None, port: Some(local) }); local } };
     // The address, not "localhost": a browser may try ::1 first, where something else on this Mac can be listening.
@@ -58,7 +61,7 @@ pub async fn set(core: &Arc<Core>, id: &str, on: bool) -> Result<V> {
     let old = core.tunnels.lock().await.remove(id); if let Some(r) = old { if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } if !on { ssh::release(core, &r.host).await } } if !on { return Ok(V::Null) }
     let row = lock(&core.store).rows("Tunnels").into_iter().find(|r| r["id"] == id).context("That tunnel is gone")?; let g = |k: &str| row.get(k).cloned().unwrap_or_default();
     let host = core.host(&g("host"))?; let c = ssh::get(core, &host).await?; let port: u16 = g("local").rsplit(':').next().unwrap_or("").parse().context("The local port is not a number")?; let kind = g("kind");
-    let r = if kind == "Remote" { let (h, p) = target(&g("target"))?; let got = c.h.tcpip_forward("127.0.0.1", port as u32).await.map_err(|_| anyhow!("{} did not allow port {port}", host.name))?; let real = if port == 0 { got } else { port as u32 }; lock(&c.forwards).insert(real, (h, p)); Running { host: host.id, task: None, remote: Some((c, real)), port: None } }
+    let r = if kind == "Remote" { let (h, p) = target(&g("target"))?; let mut tries = 0; let got = loop { match c.h.tcpip_forward("127.0.0.1", port as u32).await { Ok(x) => break x, Err(_) => { if lock(&core.turns).get(id) != Some(&turn) { return Ok(V::Null) } if tries == 5 { bail!("{} did not allow port {port}", host.name) } tries += 1; tokio::time::sleep(std::time::Duration::from_millis(200)).await } } }; let real = if port == 0 { got } else { port as u32 }; lock(&c.forwards).insert(real, (h, p)); Running { host: host.id, task: None, remote: Some((c, real)), port: None } }
     else { // A switch flicked off and on again may still find the listener of its earlier turn for a moment.
         let mut tries = 0; let l = loop { match TcpListener::bind(("127.0.0.1", port)).await { Ok(l) => break l, Err(_) => { if lock(&core.turns).get(id) != Some(&turn) { return Ok(V::Null) } if tries == 10 { bail!("Port {port} is already in use on this Mac") } tries += 1; tokio::time::sleep(std::time::Duration::from_millis(100)).await } } };
         let to = if kind == "SOCKS" { None } else { Some(target(&g("target"))?) };

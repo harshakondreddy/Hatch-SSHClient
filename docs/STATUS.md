@@ -2,7 +2,7 @@
 
 ## 0.4.4 (December 28, 2026)
 
-- A second round of bug hunting found and fixed 41 bugs (see CHANGELOG.md). Linux: all suites, 496 checks, 0 failed. Core reproductions 15 of 15. Big-file editor checked in the Mac web engine, 42 of 42.
+- Two rounds of bug hunting found and fixed 79 bugs (see CHANGELOG.md). Linux: all suites, 498 checks, 0 failed. Core reproductions 15 of 15. Big-file editor checked in the Mac web engine, 42 of 42.
 - Big files (over about 200,000 characters) use CodeMirror, bundled as ui/vendor/cm.js.
 - Known: in a big file, Edit > Undo from the menu after a cut or paste is checked only in a test harness; Cmd+Z works.
 - Not checked: a real Kubernetes cluster, kubelogin, Touch ID, sleep and wake.

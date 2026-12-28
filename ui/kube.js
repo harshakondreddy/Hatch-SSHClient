@@ -100,10 +100,16 @@ function session(page, top, draw) {
     table.innerHTML = error ? `<p style="padding:0 12px">${esc(error)}</p>` : `<div class="kr head">${C.map(x => `<button data-s="${x[1]}" title="Sort">${x[0]}${s.sort === x[1] ? s.dir > 0 ? ' ▴' : ' ▾' : ''}</button>`).join('')}</div>` + (list.slice(0, MOST).map(r => `<div class="kr ${s.sel && s.sel.name === r.name && s.sel.ns === r.ns ? 'on' : ''}" tabindex="0" role="row" data-i="${at.get(r)}">${C.map(x => `<span title="${esc(r[x[1]])}"${x[1] === 'status' || s.kind === 'events' && x[1] === 'type' ? ` style="color:${tone(r[x[1]])}"` : ''}>${esc(r[x[1]])}</span>`).join('')}</div>`).join('') || '<p style="padding:0 12px">Nothing here.</p>') + (list.length > MOST ? `<p style="padding:0 12px">Showing ${MOST} of ${list.length}. Filter or choose a namespace to see the rest.</p>` : '');
     drawFoot();
   };
+  let latest = 0, looked = 0;
   const load = async () => {
+    const seq = ++latest;
     const want = s.kind; error = ''; data = []; loading = true; table.innerHTML = '<p style="padding:0 12px">Reading…</p>'; foot.innerHTML = ''; drawSide();
-    try { const [d, info] = await Promise.all([A.api('kube', {cluster: mine, kind: want, ns: s.ns, config: text(mine)}), A.api('kube', {cluster: mine, kind: 'overview', ns: s.ns, config: text(mine)}).catch(() => ({counts: {}, namespaces: spaces})) /* the counts are extra: the list shows without them */]); if (!here() || want !== s.kind) return; data = d; counts = info.counts; spaces = info.namespaces }
-    catch (e) { if (!here()) return; error = String(e); data = [] }
+    // The counts come after the list: asking for both at once logged in twice and asked for the password twice.
+    const ask = kind => A.api('kube', {cluster: mine, kind, ns: s.ns, config: text(mine)}), stale = () => !here() || seq !== latest;
+    let failed = null; try { const d = await ask(want); if (stale() || want !== s.kind) return; data = d } catch (e) { if (stale()) return; failed = e; error = String(e); data = [] }
+    loading = false; drawSide(); drawTable();
+    if (failed && !/more than Hatch can show/.test(error)) return drawSpaces();
+    try { const info = await ask('overview'); if (stale()) return; counts = info.counts; spaces = info.namespaces } catch { if (stale()) return }
     loading = false;
     drawSide(); drawSpaces(); drawTable();
   };
@@ -112,16 +118,18 @@ function session(page, top, draw) {
     // A shell and followed logs need a terminal: on the cluster's server, or on this Mac.
     const paste = c.source === 'paste', kube = paste ? text(mine) : undefined;
     if ((what === 'exec' || what === 'follow') && paste && !kube) return A.toast('Hatch does not keep pasted kubeconfigs. Edit this cluster and paste it again');
-    if (what === 'exec' || what === 'follow') { const there = c.source === 'server' || !c.source, own = paste ? ' --kubeconfig "$HATCH_KUBECONFIG"' : '', kc = there && !where.includes('--kubeconfig') ? '[ -r ~/.kube/config ] || for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do [ -r $f ] && export KUBECONFIG=${KUBECONFIG:-$f} && break; done; PATH=$PATH:/usr/local/bin:/snap/bin ' : ''; return A.connect(there ? c.host : A.LOCAL.id, {name: r.name, kube, again: true, run: 'clear; ' + kc + (what === 'exec' ? `kubectl exec -it ${target} ${where}${own} -- sh` : `kubectl logs -f --tail=100 ${target} ${where}${own}`)}) }
-    let out; try { out = await A.api('kube_text', {cluster: mine, what, kind: s.kind, ns: r.ns ?? '', name: r.name, config: text(mine)}) } catch (e) { return A.toast(e) }
-    if (what === 'values') return values(r, out);
+    if (what === 'exec' || what === 'follow') { const there = c.source === 'server' || !c.source, own = paste ? ' --kubeconfig "$HATCH_KUBECONFIG"' : '', kc = there && !where.includes('--kubeconfig') ? '[ -r ~/.kube/config ] || for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do [ -r $f ] && export KUBECONFIG=${KUBECONFIG:-$f} && break; done; PATH=$PATH:/usr/local/bin:/snap/bin ' : ''; return A.connect(there ? c.host : A.LOCAL.id, {name: r.name, kube, again: true, run: 'clear; ' + kc + (what === 'exec' ? `$(command -v kubectl >/dev/null || echo k3s) kubectl exec -it ${target} ${where}${own} -- sh` : `$(command -v kubectl >/dev/null || echo k3s) kubectl logs -f --tail=100 ${target} ${where}${own}`)}) }
+    const kind = s.kind, mineNow = ++looked, gone = () => !here() || kind !== s.kind || mineNow !== looked;
+    let out; try { out = await A.api('kube_text', {cluster: mine, what, kind, ns: r.ns ?? '', name: r.name, config: text(mine)}) } catch (e) { return gone() || A.toast(e) }
+    if (gone()) return; // left while it was loading
+    if (what === 'values') return values(r, out, kind);
     A.sheet(`<h2>${{logs: 'Logs', describe: 'Describe', yaml: 'YAML'}[what]} · ${esc(r.name)}</h2><pre id="kout">${esc(out)}</pre>${A.row('<button class="btn" id="cp">Copy all</button>', '<span></span>', '<button class="btn main" data-shut>Close</button>')}`, {wide: true});
     $('cp').onclick = () => copy(out);
     if (what === 'logs') $('kout').scrollTop = 1e6;
   };
   // A secret's values stay covered until you ask for one.
-  const values = (r, V) => {
-    const secret = s.kind === 'secrets';
+  const values = (r, V, kind) => {
+    const secret = kind === 'secrets';
     A.sheet(`<h2>${esc(r.name)}</h2><p>${secret ? 'Read from the cluster now. Never saved by Hatch.' : 'Data in this ConfigMap.'}</p><div class="kvals">${V.map((v, i) => `<div data-i="${i}"><b>${esc(v.key)}</b><code>${secret ? '••••••••' : esc(v.value)}</code>${secret ? '<button class="btn" data-show>Show</button>' : ''}<button class="btn" data-cp>Copy</button></div>`).join('')}</div>${A.row('<span></span>', '<button class="btn main" data-shut>Close</button>')}`, {wide: true});
     document.querySelector('.kvals').onclick = e => { const i = e.target.closest('[data-i]')?.dataset.i; if (i == null) return; if (e.target.closest('[data-cp]')) return copy(V[i].value); if (e.target.closest('[data-show]')) { const code = e.target.closest('[data-i]').querySelector('code'), shown = e.target.textContent === 'Hide'; code.textContent = shown ? '••••••••' : V[i].value; e.target.textContent = shown ? 'Show' : 'Hide' } };
   };
@@ -148,8 +156,8 @@ function session(page, top, draw) {
 // Only the name of each entry in the list: tools put their own "name" deeper inside one.
 const contexts = text => {
   try { return (JSON.parse(text).contexts ?? []).map(c => c.name).filter(Boolean) } catch {}
-  const block = /(^|\n)contexts:[ \t]*\n([\s\S]*?)(?=\n[A-Za-z-]+:|$)/.exec(text)?.[2] ?? '', out = []; let at = null;
-  for (const l of block.split('\n')) { const item = /^(\s*)-(\s+)/.exec(l); if (item && at == null) at = item[1].length + 1 + item[2].length; const m = /^(\s*(?:-\s+)?)name:\s*["']?([^\s"']+)/.exec(l); if (m && m[1].length === at) out.push(m[2]) }
+  const block = /(^|\n)contexts:[ \t]*(?:#[^\n]*)?\n([\s\S]*?)(?=\n[A-Za-z-]+:|$)/.exec(text)?.[2] ?? '', out = []; let at = null;
+  for (const l of block.split('\n')) { const item = /^(\s*)-(\s+)/.exec(l); if (item && at == null) at = item[1].length + 1 + item[2].length; const m = /^(\s*(?:-\s+)?)name:\s*(?:"([^"]*)"|'([^']*)'|([^\s#"']+))/.exec(l); if (m && m[1].length === at) out.push(m[2] ?? m[3] ?? m[4]) }
   return out };
 
 function clusterSheet(c = {}) {
