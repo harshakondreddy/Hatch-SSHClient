@@ -42,7 +42,8 @@ const copy = t => navigator.clipboard?.writeText(t).then(() => A.toast('Copied')
 export function kubeScreen(page, top) {
   for (const id of [...open.keys()]) if (!byId(id)) open.delete(id);
   if (view && !open.has(view)) view = null;
-  const draw = () => view ? session(page, top, draw) : list(page, top, draw);
+  // The list of clusters is centered like Servers; an open cluster takes the whole width.
+  const draw = () => { page.classList.toggle('wide', !!view); page.classList.toggle('srvs', !view); return view ? session(page, top, draw) : list(page, top, draw) };
   draw();
 }
 
@@ -101,7 +102,7 @@ function session(page, top, draw) {
   };
   const load = async () => {
     const want = s.kind; error = ''; data = []; loading = true; table.innerHTML = '<p style="padding:0 12px">Reading…</p>'; foot.innerHTML = ''; drawSide();
-    try { const [d, info] = await Promise.all([A.api('kube', {cluster: mine, kind: want, ns: s.ns, config: text(mine)}), A.api('kube', {cluster: mine, kind: 'overview', ns: s.ns, config: text(mine)})]); if (!here() || want !== s.kind) return; data = d; counts = info.counts; spaces = info.namespaces }
+    try { const [d, info] = await Promise.all([A.api('kube', {cluster: mine, kind: want, ns: s.ns, config: text(mine)}), A.api('kube', {cluster: mine, kind: 'overview', ns: s.ns, config: text(mine)}).catch(() => ({counts: {}, namespaces: spaces})) /* the counts are extra: the list shows without them */]); if (!here() || want !== s.kind) return; data = d; counts = info.counts; spaces = info.namespaces }
     catch (e) { if (!here()) return; error = String(e); data = [] }
     loading = false;
     drawSide(); drawSpaces(); drawTable();

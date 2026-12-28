@@ -89,7 +89,9 @@ BODY=r'''
     K.write_text(f"""#!/bin/sh
 echo "$@" >> /tmp/sc-kube.log
 for a in "$@"; do case "$a" in --kubeconfig=/dev/stdin) echo "STDIN $(cat)" >> /tmp/sc-kube.log;; esac; done
+for a in "$@"; do case ",$a," in *,pvcs,*) echo 'error: the server does not have a resource type "pvcs"' >&2; exit 1;; esac; done
 case "$1 $2" in
+ "get persistentvolumeclaims") echo '{{"items":[{{"metadata":{{"name":"data","namespace":"shop"}},"status":{{"phase":"Bound"}}}}]}}';;
  "get pods") case "$*" in *custom-columns*) echo shop;; *) cat {T}/pods.json;; esac;;
  "get secrets") cat {T}/secs.json;;
  "get secret") case "$*" in *"-o yaml"*) printf 'apiVersion: v1\\ndata:\\n  password: czNjcmV0LXZhbA==\\nkind: Secret\\n';; *) cat {T}/sec.json;; esac;;
@@ -103,6 +105,7 @@ esac
     for c,label in (('c1','on a server'),('c2','with a file')):
         o=api('kube',{'cluster':c,'kind':'overview'}); ok(f'kubectl {label}: namespaces and counts',o.get('ok',{}).get('namespaces')==['shop'] and o['ok']['counts']['pods']==1,str(o)[:200])
         p_=api('kube',{'cluster':c,'kind':'pods'}).get('ok',[{}])[0]; ok('pod rows',(p_.get('status'),p_.get('ready'),p_.get('restarts'),p_.get('node'))==('CrashLoopBackOff','0/1',3,'n1'),str(p_))
+    ok('volume claims are asked for by their real name',api('kube',{'cluster':'c1','kind':'pvcs'}).get('ok',[{}])[0].get('status')=='Bound')
     ok('the context is passed on','--context=ctx1' in log.read_text()); ok('namespace counts its pods',api('kube',{'cluster':'c1','kind':'namespaces'})['ok'][0]['pods']==1)
     s1=api('kube',{'cluster':'c1','kind':'secrets'})['ok'][0]; ok('secret rows have keys, no values',s1['keys']=='password' and 's3cret' not in str(s1) and sec['data']['password'] not in str(s1))
     a=dict(cluster='c1',kind='secrets',ns='shop',name='db'); ok('show values decodes',api('kube_text',dict(a,what='values'))['ok']==[{'key':'password','value':'s3cret-val'}]); y=api('kube_text',dict(a,what='yaml'))['ok']; ok('secret YAML hides values','czNj' not in y and 'password: (hidden' in y,y)

@@ -20,9 +20,10 @@ BODY=r'''
     g.click('#tools [data-t=dir]'); g.click('[data-t=right]'); until(lambda:g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length==2')); see('scfree@')
     ent(f'cd {H_}/work'); until(lambda:g.evaluate('()=>ui.active.cwd')==H_+'/work'); g.locator('.pane .tt').first.click(); time.sleep(.3)
     r=g.evaluate("()=>{const r=[...document.querySelectorAll('.pane .tt')].at(-1).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")
-    (up/'dropped.txt').write_text('d\n'); g.evaluate('a=>window.uiEvent({ev:"drop",paths:[a[0]],x:a[1],y:a[2]})',[str(up/'dropped.txt'),*r])
-    until(lambda:sh(f'ls {H_}/dropped.txt {H_}/work/dropped.txt 2>/dev/null').stdout)
-    ok('a drop goes to the pane it lands on',pathlib.Path(H_+'/work/dropped.txt').exists() and not pathlib.Path(H_+'/dropped.txt').exists(),sh(f'ls {H_}/dropped.txt {H_}/work/dropped.txt 2>/dev/null').stdout.strip())
+    (up/'dropped.txt').write_text('d\n'); drop=lambda xy:g.evaluate('a=>window.uiEvent({ev:"drop",paths:[a[0]],x:a[1],y:a[2]})',[str(up/'dropped.txt'),*xy]); there=lambda:sh(f'ls {H_}/dropped.txt {H_}/work/dropped.txt 2>/dev/null').stdout
+    drop(r); time.sleep(2); ok('a drop on a terminal uploads nothing',not there(),there().strip())
+    g.click('#tools [data-t=dir]'); until(lambda:g.input_value('#pi')!=''); shown=pathlib.Path(g.input_value('#pi')); b_=g.locator('#files').bounding_box(); drop([b_['x']+b_['width']/2,b_['y']+b_['height']/2])
+    ok('a drop on the Files panel uploads to the folder it shows',until(lambda:(shown/'dropped.txt').exists()),str(shown)+' '+there().strip()); ok('and the panel says it was uploaded',until(lambda:g.evaluate("()=>{const t=document.querySelector('#fp #tf');return !!t&&!t.hidden&&t.textContent.includes('Uploaded dropped.txt')}"),4000)); g.click('#tools [data-t=dir]')
     api=lambda c,a: g.evaluate("async x=>{const m=await import('/api.js');try{return {ok:await Promise.race([m.api(x[0],x[1]),new Promise((y,n)=>setTimeout(()=>n('TIMEOUT'),15000))])}}catch(e){return {err:String(e)}}}",[c,a])
     books=lambda: api('init',{})['ok']
     # a drop while the Servers screen is open uploads nothing

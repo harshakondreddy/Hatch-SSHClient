@@ -1,5 +1,41 @@
 # Changes
 
+## 0.4.1
+
+Added:
+- Detect the server's system after login and show a small badge in the lists (can be turned off)
+- Drag a tab onto another tab to open it in that split view
+- Bright colors for bold text (can be turned off)
+- Settings opens as a movable window over your terminals, so changes are seen as you make them
+- Files dragged from Finder are taken only by the Files panel, not by the terminal
+- Uploads and downloads show their progress in the Files panel and stay a moment after they finish
+- The snippets list and the server list open and close at once when you point at them
+- The selected tab and pane no longer have a blue ring; unfocused panes are dimmed a little
+- Resting on the +1 of a split tab lists its terminals
+- Tabs no longer turn amber for root: names are plain and the dot is green when connected
+- The list of Kubernetes clusters is centered, like Servers
+- Your highlight words can be edited
+- Each terminal in a split shows its name with a close button; drag it by the name
+- The SFTP server list uses its panel's width; Connect no longer covers an address; cut names can be read by pointing at them
+- The add server form has its own Log in heading
+- Settings opens bigger, can be resized from its corner and remembers the size; its text grows with it
+- In Type in all, a pane that is left out says so and has an Include button
+- The selected tab is a clearly lighter block, the others sit back
+- A thin bar under the tabs shows there are more to the left or right
+- The 'Typing to' button is gone; the Type in all button turns orange while it is on
+- The Top bar switches in Settings are a compact grid
+- Response time and network speed stay on a wide window even with many tabs open
+- The Settings window has the Mac buttons at its top left: close, minimize to a small bar, and maximize
+- The list of a tab's terminals no longer has a tooltip sitting on top of it
+- Double-clicking a label in Settings no longer highlights it blue
+- The font size bar no longer slips while you drag it
+- Terminal colors: Pitch Black replaces Midnight and Pure White replaces Solarized
+- A setting, off by default, that reconnects by itself after a network failure
+
+Fixed:
+- Kubernetes showed only an error on real clusters: volume claims were asked for by a name kubectl does not have
+- The Kubernetes list still shows when the counts cannot be read
+
 ## 0.4.0
 
 - New design from the demo: many servers at once, group settings, snippets with `{fill in}`, type in all terminals

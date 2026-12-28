@@ -1,4 +1,10 @@
-# Test status, version 0.2.1
+# Test status, version 0.4.1
+
+## December 27, 2026: 0.4.1
+
+- Test VM: layout 8, new 141, ui 68, demo 32, fixes 14, review 24, no failures. cases 85, core 87 and every 2 passed earlier the same day, before the last window-only changes.
+- Checked on the Mac with the lab server: connect, split, drag a tab into a split, the split list on hover, type in all, Files drag from Finder, right-click Download, delete, 15 tabs, light theme, the Settings window and its three buttons.
+- Not checked: a real Kubernetes cluster, real servers, Touch ID, sleep and wake.
 
 ## December 24, 2026: every feature checked by hand on the Mac
 

@@ -25,4 +25,4 @@ fi
 trap 'limactl stop $V >/dev/null 2>&1' EXIT
 COPYFILE_DISABLE=1 tar cf - --exclude=target --exclude=gen src-tauri ui tests | limactl shell --workdir / $V sudo tar xf - -C /opt/h 2>/dev/null
 limactl shell --workdir / $V sudo bash -c "mkdir -p /opt/shots && chmod 755 /opt/h && cd /opt/h/src-tauri && /root/.cargo/bin/cargo build -q --no-default-features --features dev && cd .. && \
-  for t in $files; do echo \"== \$t\"; start=\$SECONDS; ONLY='$ONLY' SLOW=1 SHOTS=/opt/shots/\$t DEVSERVER=\$PWD/src-tauri/target/debug/devserver timeout ${LIMIT:-900} /opt/venv/bin/python tests/\$t.py 2>&1 | grep --line-buffered -E '${SHOW:-^FAIL|checks|Error|^   |Timeout}' | head -200; echo \"took \$((SECONDS-start)) s\"; done"
+  for t in $files; do echo \"== \$t\"; start=\$SECONDS; ONLY='$ONLY' PYTHONUNBUFFERED=1 SLOW=1 SHOTS=/opt/shots/\$t DEVSERVER=\$PWD/src-tauri/target/debug/devserver timeout ${LIMIT:-900} /opt/venv/bin/python tests/\$t.py 2>&1 | grep --line-buffered -E '${SHOW:-^FAIL|checks|Error|^   |Timeout}' | head -200; echo \"took \$((SECONDS-start)) s\"; done"

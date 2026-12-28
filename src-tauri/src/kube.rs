@@ -10,6 +10,9 @@ use std::{process::Stdio, sync::Arc, time::{Duration, SystemTime, UNIX_EPOCH}};
 const KINDS: [(&str, &str); 14] = [("pods", "pod"), ("deployments", "deployment"), ("statefulsets", "statefulset"), ("daemonsets", "daemonset"), ("jobs", "job"), ("cronjobs", "cronjob"), ("services", "service"), ("ingresses", "ingress"), ("configmaps", "configmap"), ("secrets", "secret"), ("pvcs", "pvc"), ("nodes", "node"), ("namespaces", "namespace"), ("events", "event")];
 const BIG: usize = 32 << 20;
 
+/// The name kubectl knows a kind by: it takes "pods" and "nodes", but has no "pvcs".
+fn asked(kind: &str) -> &str { if kind == "pvcs" { "persistentvolumeclaims" } else { kind } }
+
 fn cluster(core: &Core, id: &str) -> Result<Row> { lock(&core.store).rows("Clusters").into_iter().find(|r| r["id"] == id).context("That cluster is no longer in the list") }
 /// A name as Kubernetes writes them. It goes into a command line, so nothing else is let through.
 fn name(t: &str) -> Result<&str> { if t.len() > 253 || t.starts_with('-') || !t.chars().all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c)) { bail!("That name is not valid") } Ok(t) }
@@ -74,7 +77,7 @@ pub async fn rows(core: &Arc<Core>, a: &V) -> Result<V> {
     let c = cluster(core, s(a, "cluster"))?; let (kind, text) = (s(a, "kind"), s(a, "config"));
     if kind == "overview" { return overview(core, &c, s(a, "ns"), text).await }
     if !KINDS.iter().any(|k| k.0 == kind) { bail!("Unknown kind") }
-    let every = !matches!(kind, "nodes" | "namespaces"); let mut args = vec!["get", kind, "-o", "json"]; let ns = name(s(a, "ns"))?;
+    let every = !matches!(kind, "nodes" | "namespaces"); let mut args = vec!["get", asked(kind), "-o", "json"]; let ns = name(s(a, "ns"))?;
     if every { if ns.is_empty() { args.push("-A") } else { args.extend(["-n", ns]) } }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0);
     // Someone allowed into one namespace only may not ask for all of them: take the context's own then.
@@ -85,7 +88,7 @@ pub async fn rows(core: &Arc<Core>, a: &V) -> Result<V> {
 }
 /// The namespaces, and how many of each kind there are (in one namespace when chosen).
 async fn overview(core: &Arc<Core>, c: &Row, ns: &str, text: &str) -> Result<V> {
-    let all = KINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(",");
+    let all = KINDS.iter().map(|k| asked(k.0)).collect::<Vec<_>>().join(",");
     let ns = name(ns)?; let mut args = vec!["get", &all, "--no-headers", "--ignore-not-found", "-o", "custom-columns=KIND:.kind,NS:.metadata.namespace,NAME:.metadata.name"];
     if ns.is_empty() { args.push("-A") } else { args.extend(["-n", ns]) }
     let out = match run(core, c, &args, text).await { Err(e) if ns.is_empty() && e.to_string().contains("orbidden") => { args.retain(|x| *x != "-A"); run(core, c, &args, text).await? } r => r? };

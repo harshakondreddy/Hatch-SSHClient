@@ -12,3 +12,4 @@ export async function start() {
 export const api = (cmd, a = {}) => call(cmd, a), quick = (cmd, a) => fast(cmd, a), native = (cmd, a) => T?.core.invoke(cmd, a);
 // Choose files to upload with the Mac's own window.
 export const pick = () => native('pick');
+export const updates = false; // the Updates page: on once the core can check, download and install

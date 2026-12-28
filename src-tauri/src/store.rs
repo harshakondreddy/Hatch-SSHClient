@@ -8,7 +8,7 @@ use serde_json::{Map, Value as V};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, time::SystemTime};
 
 pub const SHEETS: [(&str, &[&str]); 8] = [
-    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login", "password", "env", "forward", "proto", "files"]),
+    ("Hosts", &["id", "name", "group", "address", "port", "user", "key", "root", "jump", "after", "notes", "proxy", "login", "password", "env", "forward", "proto", "files", "os"]),
     ("Groups", &["id", "name", "login", "jump", "after", "env", "root", "forward", "prod"]),
     ("Clusters", &["id", "name", "source", "host", "context", "config"]),
     ("Logins", &["id", "name", "user", "kind", "file", "pw", "phrase", "password"]),

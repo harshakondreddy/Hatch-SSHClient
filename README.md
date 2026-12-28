@@ -76,12 +76,13 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 - New SSH key (ED25519 or RSA 4096) made in `~/.ssh`
 - Telnet, for old switches and boxes without SSH
 - Server identity check against `~/.ssh/known_hosts`, with a warning when a key changes
-- A lost or frozen connection is noticed; one Enter reconnects every lost terminal of that server
+- A lost or frozen connection is noticed; one Enter reconnects every lost terminal of that server, or turn on reconnecting by itself
+- A small badge shows each server's system after you log in
 - Works with servers that limit sessions, by opening a second connection
 
 ### Root
 - `sudo su` with one setting per server, with or without a sudo password
-- Root tabs show an amber name, and the file list follows into root
+- The file list follows into root
 - A `sudo su` you type yourself is noticed too
 - Startup commands, for every server or for one
 
@@ -99,7 +100,8 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 ![Three terminals split in one tab](docs/screenshots/splits.png)
 
 - Tabs, numbered per server, with a list of all tabs when there are many
-- Split right and down, drag panes and bars, enlarge one pane, or move it to its own tab
+- Split right and down, drag a tab into a split, drag panes and bars, enlarge one pane, or move it to its own tab
+- Settings floats over your terminals, with close, minimize and maximize buttons
 - **Type in all terminals** at once. Servers in a group containing `prod` are left out until you include them
 - A terminal on this Mac
 - **Session logs**, on by default, kept 2 or 5 days, at most 50 MB; save a terminal's output to Downloads

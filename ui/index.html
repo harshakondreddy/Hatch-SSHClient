@@ -49,9 +49,9 @@ main{display:flex;flex-direction:column;gap:5px}
 #keys{display:none;gap:4px;overflow-x:auto;scrollbar-width:none}#keys button{flex:none;min-width:44px;height:38px;border-radius:6px;background:var(--fill);text-align:center;padding:0 10px}
 #st{display:flex;gap:15px;padding:0 6px 1px;font-size:11px;white-space:nowrap;overflow:hidden;color:var(--ink)}#st i{font-style:normal;display:flex;align-items:center;gap:5px}#st u{display:block;width:32px;height:4px;border-radius:2px;background:var(--on);overflow:hidden}#st u::before{content:"";display:block;height:4px;width:var(--v);background:var(--c,var(--acc))}#st s{flex:1}
 </style>
-<main><div id="tb" data-tauri-drag-region><div class="cap" id="lcap"><button class="ib" id="srv" aria-label="Servers"></button><div id="left"></div></div><div id="tabs" role="tablist"></div><button class="ib" id="more" aria-label="All tabs" title="All tabs" hidden></button><button class="ib" id="addh" aria-label="New tab" title="New tab"></button><button id="allchip" hidden></button><button class="btn" id="again" hidden></button><span class="gapx" data-tauri-drag-region></span><div id="st"></div><div id="tools" class="cap"></div></div>
+<main><div id="tb" data-tauri-drag-region><div class="cap" id="lcap"><button class="ib" id="srv" aria-label="Servers"></button><div id="left"></div></div><i id="tsb" aria-hidden="true" hidden></i><div id="tabs" role="tablist"></div><button class="ib" id="more" aria-label="All tabs" title="All tabs" hidden></button><button class="ib" id="addh" aria-label="New tab" title="New tab"></button><button class="btn" id="again" hidden></button><span class="gapx" data-tauri-drag-region></span><div id="st"></div><div id="tools" class="cap"></div></div>
 <div id="mid"><aside id="fp" aria-label="Files" hidden><header><b id="fn"></b><div class="who" id="who"></div><button class="ib" id="fx" aria-label="Close files" title="Close files"></button></header><div id="fbar"><button class="ib" id="bup" aria-label="Up one folder" title="Up one folder"></button><button class="ib" id="bho" aria-label="Home folder" title="Home folder"></button><button class="ib" id="bre" aria-label="Refresh" title="Refresh"></button><button class="ib" id="dnf" aria-label="Download" title="Download"></button><button class="ib" id="upf" aria-label="Upload" title="Upload"></button><button class="ib" id="newf" aria-label="New file or folder" title="New file or folder"></button><button class="ib" id="delf" aria-label="Delete" title="Delete"></button></div><input id="pi" aria-label="Folder" spellcheck="false" autocapitalize="off" autocorrect="off"><div class="fcols" aria-hidden="true"><span></span><span>Name</span><span class="sz">Size</span><span class="perm">Access</span><span class="tm">Modified</span></div><div id="files"></div><footer><label><input type="checkbox" id="fol">Follow folder</label><small id="fc"></small></footer></aside><div id="fg" hidden role="separator" aria-label="Side bar width"></div><div id="box"><div id="tf" hidden></div><div id="dr" role="menu" aria-label="Servers"></div><div id="lib" hidden><div id="lb"></div></div><div id="zone"></div><div id="drop" hidden>Drop here to save it on this Mac</div></div></div></main>
-<div id="page" hidden><nav><div class="top" data-tauri-drag-region></div><button class="btn" id="pd"></button><h2>Settings</h2><div id="pn"></div></nav><div id="pm"><header data-tauri-drag-region><h2 id="pt"></h2></header><div id="pg"></div></div></div>
+<div id="page" hidden><nav><div class="wbtns"><button id="pd" title="Close" aria-label="Close"></button><button id="pmin" title="Minimize" aria-label="Minimize"></button><button id="pmax" title="Maximize" aria-label="Maximize"></button></div><h2>Settings</h2><div id="pn"></div></nav><div id="pm"><header><h2 id="pt"></h2></header><div id="pg"></div></div></div>
 </div>
 <style>
 #panel{position:fixed;z-index:20;right:12px;top:46px;width:334px;max-width:calc(100vw - 24px);max-height:calc(var(--vh,100dvh) - 90px);overflow:auto;padding:12px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,.45)}
@@ -159,8 +159,7 @@ input[type=range]{appearance:none;-webkit-appearance:none;height:20px;background
 .sx{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 38px minmax(0,1fr);gap:7px}.sp{display:flex;flex-direction:column;min-height:0;padding:8px;border-radius:10px;background:var(--fill)}.sp.to{box-shadow:inset 0 0 0 2px var(--fillb)}#lb .sp header{margin:0 0 7px;gap:6px}.sp header .field{flex:1;height:28px;font-weight:600}.pth{flex:none;display:flex;align-items:center;height:25px;padding:0 2px 0 9px;border-radius:6px;background:var(--well);font:11px/1 ui-monospace,"SF Mono",Menlo,monospace}.pth span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}.pth .ib{width:22px;height:21px}.ls{flex:1;overflow:auto;margin-top:5px;scrollbar-width:thin}.ls p{margin:10px 9px;color:var(--soft)}.ls .btn{margin-left:9px}.ls .file{height:25px;gap:8px;touch-action:none;user-select:none;-webkit-user-select:none}.ls .file.d svg{color:var(--dirc)}.file.to{box-shadow:inset 0 0 0 1.5px var(--fillb)}
 .mid{display:flex;flex-direction:column;justify-content:center;gap:8px}.mid .btn{width:36px;height:36px;padding:0;justify-content:center;border-radius:10px}.mid .btn:not(:disabled){background:var(--fillb);color:#fff}
 #dr{position:absolute;z-index:8;left:6px;top:6px;bottom:6px;width:236px;padding:7px;border-radius:10px;background:var(--pop);backdrop-filter:blur(36px) saturate(180%);-webkit-backdrop-filter:blur(36px) saturate(180%);box-shadow:var(--rim),0 16px 48px rgba(0,0,0,.45);overflow:auto;scrollbar-width:none;transform:translateX(-260px);visibility:hidden;transition:transform .2s cubic-bezier(.2,.8,.2,1),visibility .2s}#dr.open{transform:none;visibility:visible}#dr h3{margin:7px 9px 3px;font-size:11px}#dr hr{border:0;height:1px;margin:6px 9px;background:var(--line)}.dv{display:flex;align-items:center;gap:9px;height:29px;padding:0 4px 0 10px;border-radius:6px;user-select:none;-webkit-user-select:none}.dv span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dv .btn{min-height:21px;padding:0 10px;font-size:11px;visibility:hidden}.dv:hover{background:var(--fill)}.dv:hover .btn{visibility:visible}
-#box{overflow:hidden}#tb.into #tabs{border-radius:10px;box-shadow:0 0 0 2px var(--fillb)}
-/* ---- dense server list */
+#box{overflow:hidden}/* ---- dense server list */
 #lb.srvs{padding:9px 12px 14px}#lb.srvs>*{max-width:none!important}#lb.srvs>.pages{float:left;margin:0 0 8px!important}#lb.srvs>header{height:28px;margin-bottom:8px;gap:6px}#lb.srvs>header h2{visibility:hidden;height:1px;overflow:hidden}#lb.srvs>#sl{clear:both}#lb.srvs header .btn{padding:0 10px}
 #lb.srvs h4{margin:9px 2px 4px;line-height:15px}#lb.srvs h4:first-child{margin-top:2px}#lb h4 button{font-weight:600}#lb h4 button::before{content:"";display:inline-block;width:5px;height:5px;margin:0 7px 2px 2px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}#lb h4 button[aria-expanded=false]::before{transform:rotate(-45deg)}#lb h4 small{font-weight:400}
 .srvs .srv{gap:8px;padding:0 5px 0 7px}.srvs .srv .ic{width:auto;height:auto;background:none}.srvs .srv b{font-weight:500}.srvs .srv .btn{min-height:20px;width:24px;height:20px;padding:0;justify-content:center;flex:none}.srvs .srv .btn+.btn{margin-left:-4px}.srvs .now{font-size:11px}
@@ -174,7 +173,7 @@ input[type=range]{appearance:none;-webkit-appearance:none;height:20px;background
 #pi{flex:none;width:100%;height:24px;padding:0 8px;border:0;outline:0;border-radius:6px;background:var(--well);font:11px/1 ui-monospace,"SF Mono",Menlo,monospace}#pi:focus{box-shadow:0 0 0 2px var(--fillb)}#fp #files{margin-top:4px;min-height:0}#fp .file{height:var(--frow);padding:0 6px;gap:6px;border-radius:6px}#fp .file.d svg{color:var(--dirc)}#fp .file small{flex:none;font-variant-numeric:tabular-nums}.tm{display:none;width:92px;text-align:right}@container(min-width:310px){#fp .tm{display:block}}
 #fp footer{flex:none;display:flex;align-items:center;padding:5px 5px 0;font-size:11px;border-top:1px solid var(--line)}#fp footer label{flex:1;display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}#fp footer input{margin:0;accent-color:var(--fillb)}
 #fg{flex:none;width:4px;cursor:col-resize;position:relative;touch-action:none}#fg::before{content:"";position:absolute;inset:0 -4px;z-index:3}#fg:hover{background:var(--acc);border-radius:2px}
-#pd{margin:4px 2px 10px;padding:0 14px 0 8px}#page nav .top{height:22px}#dr{transition-duration:.09s!important}
+#page nav .top{height:22px}#dr{transition-duration:.09s!important}
 /* ---- centered screens, SFTP */
 #lb>.pages,#lb.srvs>.pages,#lb.wide>.pages{float:none;margin:0 auto 9px!important}#lb.srvs>*{max-width:1080px!important}#lb.srvs>header{justify-content:center;height:auto}#lb.srvs>header h2{display:none}#lb.srvs>header .hunt{flex:0 1 340px}
 #lb.wide{padding:9px 12px 12px;background:radial-gradient(120% 70% at 50% 0,rgba(94,176,255,.10),transparent 70%)}#lb.wide>.pages{width:max-content!important}.sch2{justify-content:center;padding-bottom:8px}.sch2:empty{display:none}.sch2 .tab{position:relative}.sch2 .btn{min-height:26px;flex:none}.sch2 .tab{padding-right:22px!important}.sch2 .tab button{opacity:.7!important}
@@ -334,11 +333,11 @@ main{gap:0}
 .route .mid{flex-direction:row;gap:5px}
 :root[data-look=light] #lb .card.gridv{box-shadow:none}
 /* see-through: every surface lets the desktop show; menus and sheets stay solid */
-:root.glass :is(#tb,#page nav){background:color-mix(in srgb,var(--chrome) 77%,transparent)}
-:root.glass :is(#lib,#page){background:color-mix(in srgb,var(--term) 77%,transparent)}
+:root.glass #tb{background:color-mix(in srgb,var(--chrome) 77%,transparent)}
+:root.glass #lib{background:color-mix(in srgb,var(--term) 77%,transparent)}
 :root.glass :is(#lb,#lb.srvs,#lb.wide){background:transparent}
 :root.glass :is(.card:not(.gridv),.listv,.box,.sp,#lb .words,.gridv .srv:not(.on)){background:color-mix(in srgb,var(--panel) 80%,transparent)}
-:root.glass body.lib .pane,:root.glass:has(#page:not([hidden])) main{visibility:hidden}
+:root.glass body.lib .pane{visibility:hidden}
 /* names beside the icons */
 /* names show when the bar has room for them: crowd() measures and takes them away */
 :root[data-look] #tb .ib[data-n]{width:auto;padding:0 9px;display:inline-flex;align-items:center;gap:6px}
@@ -495,7 +494,7 @@ body.nofiles :is(#fp,#fg){display:none!important}
 @container(max-width:340px){.cols2{grid-template-columns:minmax(0,1fr) 58px!important}.cols2>span,.sp .file .perm{display:none!important}.sp .file{grid-template-columns:18px minmax(0,1fr) 58px!important}}
 
 /* ---- design language: native Mac utility. Text 11 / 13 / 17. Capsule buttons, 6px fields, 10px panels. Glass only on menus and side panels; the terminal is solid. */
-.btn,.row .btn,#lb.srvs header .btn,.hunt,#dr .hunt,#allchip,#showall{border-radius:999px}
+.btn,.row .btn,#lb.srvs header .btn,.hunt,#dr .hunt,#showall{border-radius:999px}
 .seg,.seg button,.cap.pages,#lb>.pages,.pg{border-radius:999px!important}
 #menu,#pop,#dr{background:color-mix(in srgb,var(--pop) 82%,transparent);backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%)}
 #menu,#pop,#dr,.btn,.tab,.srv,.file,.kr{transition:background .15s}
@@ -516,7 +515,6 @@ body.nofiles :is(#fp,#fg){display:none!important}
 #tabs .tab small.more{cursor:pointer}
 #pop.snips{width:360px;max-width:calc(100vw - 16px)}#pop.snips .hunt{display:flex;margin-bottom:6px;width:100%}#pop.snips .hunt input{width:100%}
 #pop .snr{display:flex;align-items:center;gap:6px}#pop .snr>[data-r]{flex:1;min-width:0;display:block;text-align:left;padding:5px 8px;border-radius:6px}#pop .snr>[data-r]:hover{background:var(--on)}#pop .snr span{display:block}#pop .snr small{display:block;font-family:var(--mono);color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#pop .snr .btn{flex:none}
-#prev{white-space:pre;overflow:hidden;line-height:1.35;padding:12px 14px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px}
 #prev .cur{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom}#prev .cur.bar{width:2px}#prev .cur.underline{height:2px}
 .fonts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
 .fonts button{display:flex;flex-direction:column;gap:2px;align-items:flex-start;padding:8px 10px;border-radius:6px;border:1px solid var(--line);min-width:0}
@@ -543,7 +541,7 @@ body.nofiles :is(#fp,#fg){display:none!important}
 #tabs.sorting>*{transition:margin .15s}#tabs>.gap{margin-left:84px!important}
 /* Every tab is a visible capsule with full-strength text, so servers read at a glance. */
 #tabs>.tab:not(.on):not(.split){background:var(--fill);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
-#tabs>.tab.on,:root[data-look=light] #tabs>.tab.on{background:var(--on);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1.5px var(--acc)}
+#tabs>.tab.on,:root[data-look=light] #tabs>.tab.on{background:var(--on);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--line),0 1px 3px rgba(0,0,0,.35)}
 :root[data-look=light] #tabs>.tab.on{background:#FFF}
 #tabs .tab .dot{width:8px;height:8px}
 #pop .tq{display:flex;width:auto;margin-bottom:6px}
@@ -580,7 +578,7 @@ textarea.field,textarea.field.cmds{background:var(--well)!important}
 #st em span{display:inline!important}
 @media (max-width:899px){#st{display:none!important}}
 /* dragging a terminal: the others slide to make room, so the landing place only needs a quiet outline */
-#zone.soft{background:transparent;border:1.5px dashed color-mix(in srgb,var(--acc) 55%,transparent)}
+#zone.soft{background:transparent;border:1.5px dashed color-mix(in srgb,var(--soft) 55%,transparent)}
 #zone.soft>span{padding:3px 10px;border-radius:999px;background:var(--pop);border:1px solid var(--line);font-size:11px;color:var(--ink)}
 .srvs .listv.quick .srv b{flex:none}
 /* the editor fits the window: its bottom line never hides under the buttons */
@@ -638,8 +636,7 @@ textarea.field,textarea.field.cmds{background:var(--well)!important}
 #lb h4>button[data-g]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#lb h4>.gb{flex:none}.route span{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .sp .cols2{padding:0 9px 0 13px!important;column-gap:7px!important;overflow:hidden;scrollbar-gutter:stable}
 #fp.off,#fg.off{display:none!important}#again{flex:none;min-height:26px;height:26px;padding:0 10px;white-space:nowrap}#again[hidden]{display:none}
-#allchip,#showall{flex:none;height:26px;padding:0 12px;font-size:11px;font-weight:600;white-space:nowrap;display:flex;align-items:center;gap:6px}
-#allchip{background:#E5A84B;color:#1B1206}
+#showall{flex:none;height:26px;padding:0 12px;font-size:11px;font-weight:600;white-space:nowrap;display:flex;align-items:center;gap:6px}
 #showall{background:var(--fillb);color:#fff}
 /* a terminal shows its name only while the pointer is at its top edge: it takes no room */
 .pname{position:absolute;z-index:3;top:4px;right:8px;display:flex;align-items:center;gap:6px;height:26px;padding:0 4px 0 10px;border-radius:999px;background:color-mix(in srgb,var(--pop) 88%,transparent);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 0 0 1px var(--line),0 4px 14px rgba(0,0,0,.3);font-size:11px;color:var(--ink);cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;opacity:0;pointer-events:none;transition:opacity .12s;max-width:calc(100% - 16px)}
@@ -673,6 +670,81 @@ textarea.field,textarea.field.cmds{background:var(--well)!important}
 @media(max-width:759px){#kube{overflow:auto!important}.kside{max-height:96px}#kube .kmain{min-height:280px;flex:none}#kube .ktable{min-height:190px}}
 #ok,#ma,#mn{flex:none}.cl b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sp .choose .btn.main{background:var(--fillb);color:#fff}
 code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
+#prev{white-space:pre;overflow:hidden;height:204px;line-height:1.35;padding:12px 14px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px}
+.os{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;color:#fff;font:700 9px/1 -apple-system,system-ui,sans-serif;flex:none}
+#tabs .tab.join{background:var(--on)}
+#tb{user-select:none;-webkit-user-select:none}
+#page{inset:auto;right:12px;top:46px;width:min(720px,calc(100vw - 24px));height:min(660px,calc(100vh - 58px));grid-template-columns:160px minmax(0,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.55)}
+#page nav h2,#pm header{cursor:grab;user-select:none;-webkit-user-select:none}
+#page nav h2{margin-top:2px}
+#tf{z-index:20}
+#fp #tf{position:static;max-width:none;margin:4px 0 0;padding:6px 6px 8px;box-shadow:none;flex:none}
+#tf .tr.bad{color:var(--root)}
+.pane.on:not(.solo){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tink) 34%,transparent)}
+.pane:not(.on):not(.solo):not(.all) .tt{opacity:.8}
+.pane .pname{opacity:.5;pointer-events:auto;top:5px;right:8px}
+#tabs>.tab.split.on,:root[data-look] #tabs>.tab.split.on{border-color:var(--line)}
+.pane:hover .pname,.pane.on .pname{opacity:.82}
+.pane .pname:hover{opacity:1}
+.pane.scrolling .pname{opacity:0;pointer-events:none}
+.pane.solo .pname,.pane .fb:not([hidden])~.pname,#box.moving .pane.from .pname{display:none}
+.pname i{font-style:normal;color:var(--soft)}
+.pname button{color:var(--soft);font-size:15px;line-height:1}
+/* The server picker on the SFTP screen uses its panel's width, and Connect never covers an address. */
+.choose .hunt,.choose .cl{width:min(760px,100%)}
+#dr .dv:hover{padding-right:86px}
+.os{flex:none!important;display:inline-flex!important}
+#wt{flex:1;min-width:0}
+#wa,#wx{flex:none}
+:root[data-look=light] #tabs>.tab.on{box-shadow:0 0 0 1px var(--line),0 1px 4px rgba(0,0,0,.18)}
+#tabs>.tab.join,#tabs>.tab.join:not(.on):not(.split){background:var(--on)}
+.box>b.sub{margin-top:6px;padding-top:11px;border-top:1px solid var(--line)}
+#page{resize:both;overflow:hidden;min-width:min(520px,calc(100vw - 16px));min-height:min(340px,calc(100vh - 54px));max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);container-type:size}
+@container (min-width:840px){#page nav,#pm{zoom:1.1}}
+@container (min-width:1080px){#page nav,#pm{zoom:1.2}}
+.schs{grid-template-columns:repeat(4,minmax(0,1fr))}
+@container (max-width:839px){.schs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pname .lo,.pname .inc{display:none}
+.pane.out .pname .lo{display:inline;color:var(--soft);white-space:nowrap}
+.pane.out .pname button.inc{display:inline-flex;align-items:center;width:auto;height:20px;padding:0 9px;background:var(--fill);color:var(--ink);font-weight:600;font-size:11px;white-space:nowrap}
+.pane.out .pname{opacity:1}
+.pane.solo.out .pname{display:flex}
+/* The selected tab is a solid raised block with bright text; the others sit back, so it is found at a glance. */
+:root #tabs>.tab.on,:root[data-look] #tabs>.tab.on{background:color-mix(in srgb,var(--ink) 27%,var(--term));color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 1px 4px rgba(0,0,0,.45)}
+:root[data-look=light] #tabs>.tab.on{background:#FFF;box-shadow:0 0 0 1px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.24)}
+:root #tabs>.tab:not(.on):not(.split):not(.join){background:transparent;color:var(--soft)}
+:root #tabs>.tab.split:not(.on){color:var(--soft)}
+#tb{position:relative}
+#tsb{position:absolute;bottom:0;height:3px;border-radius:2px;background:color-mix(in srgb,var(--ink) 38%,transparent);pointer-events:none;z-index:2}
+#tsb[hidden]{display:none}
+:root #tb #tools [data-t=all][aria-pressed=true],:root[data-look] #tb #tools [data-t=all][aria-pressed=true]{background:#FF9F43;color:#1B1206;--ia:#1B1206;--acc:#1B1206}
+#tb #tools [data-t=all][aria-pressed=true] .n{background:#1B1206;color:#FFB86B}
+#tb>#tabs{margin-bottom:4px}
+#tsb{height:2px}
+.card.tgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:24px}
+.card.tgrid>.line{border:0;min-height:36px;justify-content:space-between}
+.card.tgrid>.line>span{min-width:0}
+.card.tgrid>.line>span small{display:none}
+@container (max-width:639px){.card.tgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.card.notes ul{margin:0;padding:8px 12px 8px 30px;line-height:1.7}
+.card+.card{margin-top:8px}
+#pg progress{width:160px;height:6px;accent-color:var(--acc)}
+@media (min-width:900px){#tb #st i.far{display:inline-flex!important;align-items:center}}
+/* Double-clicking a label must not paint it blue. Fields stay selectable. */
+#page,#lb header,#lb nav,#lb h3,#lb h4{user-select:none;-webkit-user-select:none}
+#page :is(input,textarea),#lb :is(input,textarea){user-select:text;-webkit-user-select:text}
+/* The Settings window has the Mac's three buttons: close, minimize, maximize. */
+#page .wbtns{display:flex;gap:8px;padding:4px 4px 8px;flex:none}
+#page .wbtns button{width:12px;height:12px;min-width:0;min-height:0;padding:0;border:0;border-radius:999px;display:grid;place-items:center;font:700 10px/12px system-ui,sans-serif;color:transparent;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25)}
+#pd{background:#ff5f57}#pmin{background:#febc2e}#pmax{background:#28c840}
+#pd::before{content:'\00d7'}#pmin::before{content:'\2212'}#pmax::before{content:'+'}
+#page .wbtns:hover button,#page .wbtns button:focus-visible{color:rgba(0,0,0,.6)}
+#page.min{resize:none;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr)}
+#page.min #pm,#page.min #pn{display:none}
+#page.min nav{display:flex;align-items:center;gap:10px;padding:0 12px;border:0}
+#page.min .wbtns{padding:0}
+#page.min nav h2{margin:0;font-size:13px;flex:1}
+#page.max{resize:none}
 </style><div id="menu" hidden></div><div id="pop" hidden></div><div id="shade"><div id="sheet" role="dialog" aria-modal="true"></div></div><div id="chip"></div><div id="size"></div><div id="toast" role="status"></div>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>

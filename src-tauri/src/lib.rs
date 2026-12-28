@@ -121,6 +121,7 @@ impl Core {
             "root" => term::root(self, id).await,
             "cwd" => Ok(json!(lock(&self.panes).get(&id).and_then(|p| p.cwd()))),
             "many" => ssh::many(self, &a).await,
+            "os" => ssh::os(self, s(&a, "host")).await,
             "stop" => { lock(&self.stops).insert(a["job"].as_u64().unwrap_or(0)); Ok(V::Null) }
             "tunnel" => tunnels::set(self, s(&a, "tunnel"), a["on"].as_bool().unwrap_or(false)).await,
             "ls" | "read" | "write" | "mkdir" | "rename" | "rm" | "chmod" | "upload" | "download" | "copy" => files::call(self, id, cmd, &a).await,

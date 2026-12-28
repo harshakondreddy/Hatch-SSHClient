@@ -229,6 +229,22 @@ pub async fn exec(h: &client::Handle<Handler>, cmd: &str) -> Result<(String, u32
     while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => { if o.len() < 256 << 10 { o.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, ChannelMsg::Failure => bail!("The server does not run commands"), _ => {} } }
     Ok((String::from_utf8_lossy(&o).into_owned(), code))
 }
+/// The system a connected server runs, as the ID in /etc/os-release, or what uname says.
+pub async fn os(core: &Arc<Core>, host: &str) -> Result<serde_json::Value> {
+    let slot = core.conns.lock().await.get(host).cloned();
+    let conn = match slot { Some(s) => s.lock().await.clone(), None => None };
+    let Some(c) = conn else { return Ok(serde_json::Value::Null) };
+    let out = tokio::time::timeout(Duration::from_secs(8), exec(&c.h, "cat /etc/os-release 2>/dev/null || uname -s")).await??.0;
+    Ok(os_name(&out).into())
+}
+fn os_name(out: &str) -> String {
+    let id = out.lines().find_map(|l| l.strip_prefix("ID=")).or_else(|| out.lines().next().filter(|l| !l.contains(['=', ' ']))).unwrap_or_default();
+    id.trim_matches(['"', '\'']).to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(24).collect()
+}
+#[test]
+fn the_system_is_read_from_either_answer() {
+    assert_eq!((os_name("NAME=\"Rocky Linux\"\nID=\"rocky\"\n"), os_name("PRETTY_NAME=x\nID=ubuntu\n"), os_name("Darwin\n"), os_name("Permission denied here\n")), ("rocky".into(), "ubuntu".into(), "darwin".into(), String::new()));
+}
 pub fn quote(t: &str) -> String { format!("'{}'", t.replace('\'', r"'\''")) }
 
 impl Conn {
