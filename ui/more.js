@@ -6,15 +6,24 @@ export const init = a => { A = a };
 export const picked = new Set();
 let last = null, swept = 0;
 // The bar sits beside This Mac, where there is room. Scrolled past it, or with no room, it floats at the bottom.
+let seen;
+function place(bar) {
+  const me = document.querySelector('#sl [data-h="local"]'), card = me?.parentElement, below = () => { bar.className = ''; A.$('lb').append(bar) };
+  const beside = () => { if (card.hidden) return below(); bar.className = 'beside'; card.append(bar); const b = bar.getBoundingClientRect(), c = card.getBoundingClientRect(), m = me.getBoundingClientRect(); if (b.right > c.right + 1 || b.left < m.right || b.top > m.bottom - 4) below() };
+  seen?.disconnect();
+  if (!me || card.hidden) return below();
+  beside();
+  seen = new IntersectionObserver(([e]) => !picked.size ? null : e.isIntersecting ? beside() : below(), {threshold: .9}); seen.observe(me);
+}
 const rows = () => [...document.querySelectorAll('#sl [data-h]')].filter(x => x.dataset.h !== 'local' && !x.dataset.h.startsWith('quick:'));
 function paint() {
   for (const x of rows()) x.classList.toggle('pick2', picked.has(x.dataset.h));
   let bar = document.getElementById('picked');
-  if (!picked.size) { return bar?.remove() }
+  if (!picked.size) { seen?.disconnect(); return bar?.remove() }
   if (!bar) { bar = document.createElement('div'); bar.id = 'picked'; A.$('lb').append(bar) }
-  bar.innerHTML = `<b>${picked.size} selected</b><button class="btn main" data-o="tabs">Connect in tabs</button><button class="btn" data-o="split">Connect side by side</button><button class="btn" data-o="run">Run a command</button><button class="ib" data-o="clear" aria-label="Clear the selection">${A.I('x', 13)}</button>`;
+  bar.innerHTML = `<b>${picked.size} selected</b><button class="btn main" data-o="tabs"><span>Connect<i> in tabs</i></span></button><button class="btn" data-o="split"><span><i>Connect s</i><u>S</u>ide by side</span></button><button class="btn" data-o="run"><span>Run<i> a command</i></span></button><button class="ib" data-o="clear" aria-label="Clear the selection">${A.I('x', 13)}</button>`;
   bar.onclick = e => { e.stopPropagation(); const o = e.target.closest('[data-o]')?.dataset.o; if (o === 'run') A.many([...picked]); if (o === 'tabs') openPicked(false); if (o === 'split') openPicked(true); if (o === 'clear') { picked.clear(); paint() } };
-  A.$('lb').append(bar);
+  place(bar);
 }
 // A deleted server leaves the selection; with no name, all of it goes.
 export const forget = id => { if (!picked.size) return; if (id) picked.delete(id); else picked.clear(); paint() };
@@ -65,7 +74,7 @@ export function openMany(ids, split) {
   if (ids.length < 9) return go();
   A.sheet(`<h2>Open ${ids.length} terminals?</h2><p>Each one logs in on its own.</p>${A.row(A.cancel, '<button class="btn main" id="ok">Open all</button>')}`); A.$('ok').onclick = () => { A.closeSheet(); go() };
 }
-export function openPicked(split) { const ids = [...picked]; picked.clear(); document.getElementById('picked')?.remove(); openMany(ids, split) }
+export function openPicked(split) { const ids = [...picked]; picked.clear(); seen?.disconnect(); document.getElementById('picked')?.remove(); openMany(ids, split) }
 
 // ---------- settings that every server of a group shares
 export function groupSheet(name) {
