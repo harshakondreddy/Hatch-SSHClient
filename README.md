@@ -259,7 +259,7 @@ The tests need Linux and root, because they create temporary users and SSH serve
 
 ## Not built yet
 
-Resuming a broken transfer, moving a terminal to its own window, sleeping tabs, and locking the whole app.
+Locking the whole app, and dragging a file out to a folder you choose in Finder. Working on the code: [docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 ## License
 

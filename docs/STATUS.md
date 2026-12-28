@@ -134,10 +134,10 @@ New design, after building: window buttons centered in the 38 px toolbar, the wi
 
 ## Not built
 
-- F3: resuming a broken transfer. Trying again works and leaves no half file
-- S11: moving a terminal into its own window
-- M1 to M3: sleeping tabs
 - D4: locking the whole app
+- Dragging a file out to a chosen folder in Finder
+
+Open items: see the end of `DEVELOPING.md`.
 
 ## Before the first push to GitHub
 
