@@ -13,6 +13,7 @@
 - Dark mode is pure black and light mode pure white by default, in the terminal and behind the screens. A color scheme picked by hand stays.
 - Settings > Highlighting: the built-in highlighting can be filled or colored text only, like your own words.
 - Kubernetes: the screen says which server it is reading from and for how long, shows the namespace box at once, and a server that no longer answers gives a message after 10 seconds instead of staying on "Reading…".
+- Kubernetes: kubectl on a server runs inside your login shell, so KUBECONFIG, proxy settings and aliases from your startup files apply, as in a terminal.
 
 ## 0.4.5
 

@@ -72,18 +72,30 @@ async fn server(core: &Arc<Core>, id: &str, host: &str, config: &str, a: &[Strin
     let _turn = LOOKS.acquire().await?;
     let c = connection(core, id, host).await?;
     // kubeadm and k3s keep the admin kubeconfig in their own places, and k3s has kubectl inside itself.
-    let mut line = "export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; if [ -z \"$KUBECONFIG\" ] && [ ! -r \"$HOME/.kube/config\" ]; then for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do if [ -r \"$f\" ]; then export KUBECONFIG=\"$f\"; break; fi; done; fi; k=kubectl; if ! command -v kubectl >/dev/null 2>&1; then command -v k3s >/dev/null 2>&1 || exit 127; k='k3s kubectl'; fi; command -v timeout >/dev/null 2>&1 && k=\"timeout 60 $k\"; $k".to_string();
-    for x in a { line.push(' '); line += &quote(x); }
-    if !config.is_empty() { line += &format!(" --kubeconfig={}", match config.strip_prefix("~/") { Some(r) => format!("\"$HOME\"/{}", quote(r)), None => quote(config) }); }
-    let cmd = format!("sh -c {}", quote(&line));
-    // A connection that died in sleep or with the VPN is not noticed for two minutes: ask for a channel with a limit.
-    let ch = match tokio::time::timeout(Duration::from_secs(10), c.h.channel_open_session()).await { Ok(Ok(ch)) => ch, _ => { lock(&core.kube).remove(id); let n = c.host.name.clone(); drop(c); ssh::release(core, host).await; bail!("{n} does not answer. Check the network or VPN, then press Refresh") } };
-    // A server set to become root has its kubectl set up for root.
-    let mut ch = if c.host.root { drop(ch); c.as_root(core, &cmd).await? } else { ch.exec(true, cmd).await?; ch };
+    let mut tail = String::new(); for x in a { tail.push(' '); tail += &quote(x); }
+    if !config.is_empty() { tail += &format!(" --kubeconfig={}", match config.strip_prefix("~/") { Some(r) => format!("\"$HOME\"/{}", quote(r)), None => quote(config) }); }
+    // An alias or a function of yours is left to run as it is: "timeout" would go past it to the program.
+    let line = format!("printf '\\n{MARK}\\n'; printf '\\n{MARK}\\n' >&2; export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; if [ -z \"$KUBECONFIG\" ] && [ ! -r \"$HOME/.kube/config\" ]; then for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do if [ -r \"$f\" ]; then export KUBECONFIG=\"$f\"; break; fi; done; fi; k=kubectl; w=$(command -v kubectl 2>/dev/null); if [ -z \"$w\" ]; then command -v k3s >/dev/null 2>&1 || exit 127; k='k3s kubectl'; w=$(command -v k3s); fi; [ -x \"$w\" ] && command -v timeout >/dev/null 2>&1 && k=\"timeout 60 $k\"; t={}; eval \"$k $t\"", quote(&tail));
+    // Your shell's startup files set what a terminal there has (KUBECONFIG, a proxy, an alias), so kubectl runs inside
+    // that shell. Should it not get as far as the mark, a plain shell is used.
     let (mut o, mut e, mut code) = (vec![], vec![], 1);
-    within(async { while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } => { if o.len() + data.len() > BIG { bail!("This cluster answers with more than Hatch can show. Choose one namespace") } o.extend_from_slice(&data) } ChannelMsg::ExtendedData { data, .. } => { if e.len() < 8192 { e.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok(()) }).await?;
-    Ok((owned(o), String::from_utf8_lossy(&e).into_owned(), code, c.host.name.clone()))
+    for own in [true, false] {
+        let cmd = if own { format!("sh -c {}", quote(&format!("s=$SHELL; case $s in */bash|*/zsh) ;; *) s=$(command -v bash || echo sh) ;; esac; exec \"$s\" -lic {} </dev/null", quote(&line)))) } else { format!("sh -c {}", quote(&line)) };
+        // A connection that died in sleep or with the VPN is not noticed for two minutes: ask for a channel with a limit.
+        let ch = match tokio::time::timeout(Duration::from_secs(10), c.h.channel_open_session()).await { Ok(Ok(ch)) => ch, _ => { lock(&core.kube).remove(id); let n = c.host.name.clone(); drop(c); ssh::release(core, host).await; bail!("{n} does not answer. Check the network or VPN, then press Refresh") } };
+        // A server set to become root has its kubectl set up for root.
+        let mut ch = if c.host.root { drop(ch); c.as_root(core, &cmd).await? } else { ch.exec(true, cmd).await?; ch };
+        (o, e, code) = (vec![], vec![], 1);
+        within(async { while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } => { if o.len() + data.len() > BIG { bail!("This cluster answers with more than Hatch can show. Choose one namespace") } o.extend_from_slice(&data) } ChannelMsg::ExtendedData { data, .. } => { if e.len() < 16384 { e.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok(()) }).await?;
+        if after(&o).is_some() { break }
+    }
+    let out = match after(&o) { Some(at) => { o.drain(..at); o } None => o };
+    let err = &e[after(&e).unwrap_or(0)..];
+    Ok((owned(out), String::from_utf8_lossy(err).into_owned(), code, c.host.name.clone()))
 }
+const MARK: &str = "--hatch-kubectl--";
+/// Where kubectl's own output starts: after what the shell's startup files printed.
+fn after(b: &[u8]) -> Option<usize> { let m = format!("\n{MARK}\n"); b.windows(m.len()).position(|w| w == m.as_bytes()).map(|i| i + m.len()) }
 /// Lets the connection of a cluster go, when nothing else uses it.
 pub async fn close(core: &Arc<Core>, id: &str) -> Result<V> { *lock(&core.turns).entry(format!("kube:{id}")).or_default() += 1; let c = lock(&core.kube).remove(id); if let Some(c) = c { let h = c.host.id.clone(); drop(c); ssh::release(core, &h).await } Ok(V::Null) }
 

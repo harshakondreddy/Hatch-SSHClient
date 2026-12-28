@@ -136,6 +136,13 @@ esac
         K.write_text(f'#!/bin/sh\necho "The connection to the server {addr} was refused - did you specify the right host or port?" >&2; exit 1\n'); os.chmod(K,0o755)
         e=api('kube',{'cluster':'c2','kind':'pods'}).get('err',''); ok(f'no answer from {addr} says what to do',want in e,e)
     K.write_text(stub); os.chmod(K,0o755)
+    # What the shell's startup files set is there for kubectl, as in a terminal, and what they print is left out
+    rc=pathlib.Path('/home/scfree/.bashrc'); had_rc=rc.read_text() if rc.exists() else None
+    rc.write_text((had_rc or '')+"\necho noise-from-bashrc\ncase $- in *i*) export SC_RC=from-rc; alias kubectl='kubectl --sc-alias';; esac\n")
+    K.write_text(stub.replace('#!/bin/sh\n','#!/bin/sh\necho "RC=$SC_RC $*" >> /tmp/sc-kube.log\n[ "$1" = --sc-alias ] && shift\n',1)); os.chmod(K,0o755); log.write_text('')
+    api('kube_close',{'cluster':'c1'}); r=api('kube',{'cluster':'c1','kind':'pods'}); seen=log.read_text()
+    ok('kubectl gets what the shell sets up',r.get('ok',[{}])[0].get('status')=='CrashLoopBackOff' and 'RC=from-rc' in seen and '--sc-alias' in seen,str(r)[:200]+seen[:300])
+    rc.write_text(had_rc) if had_rc is not None else rc.unlink(); K.write_text(stub); os.chmod(K,0o755)
     # A connection that went dead without closing, as after sleep or a VPN drop
     api('kube',{'cluster':'c1','kind':'pods'}); sh("pkill -STOP -f 'sshd.*scfre[e]'"); t=time.time(); e=api('kube',{'cluster':'c1','kind':'pods'}).get('err',''); took=time.time()-t; sh("pkill -CONT -f 'sshd.*scfre[e]'")
     ok('a server that stopped answering says so in seconds','does not answer' in e and took<20,f'{took:.0f}s {e}'); ok('and the next look connects again',api('kube',{'cluster':'c1','kind':'pods'}).get('ok'))
