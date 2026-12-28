@@ -42,19 +42,26 @@ impl Drop for Conn { fn drop(&mut self) { let h = unsafe { ManuallyDrop::take(&m
 pub struct Handler { core: Weak<Core>, host: Host, forwards: Forwards, why: Arc<Mutex<Option<String>>>, asking: Arc<std::sync::atomic::AtomicBool> }
 
 fn known_path(c: &Core) -> PathBuf { c.home.join(".ssh/known_hosts") }
+/// known_hosts as text. A stray byte must not make the whole file look empty.
+fn known_text(c: &Core) -> Result<String> {
+    match std::fs::read(known_path(c)) { Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()), Err(e) => Err(e).context("Cannot read known_hosts") }
+}
 fn save_known(c: &Core, h: &Host, k: &PublicKey, replace: bool) -> Result<()> {
     let p = known_path(c); let d = p.parent().unwrap(); if !d.exists() { std::fs::create_dir_all(d)?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?; } }
-    let mut t = std::fs::read_to_string(&p).unwrap_or_default();
-    if replace { std::fs::write(p.with_extension("old"), &t)?; let mut bad = vec![]; loop { let left = t.lines().enumerate().map(|(i, l)| if bad.contains(&(i + 1)) { "" } else { l }).collect::<Vec<_>>().join("\n"); match hostkeys::check(&left, &h.addr, h.port, k) { Verdict::Changed { line } => bad.push(line), _ => break } }
-        t = t.lines().enumerate().filter(|(i, _)| !bad.contains(&(i + 1))).map(|(_, l)| format!("{l}\n")).collect() }
-    if !t.is_empty() && !t.ends_with('\n') { t.push('\n') }
-    let key = k.to_openssh()?; t += &format!("{} {}\n", hostkeys::name(&h.addr, h.port), key.split_whitespace().take(2).collect::<Vec<_>>().join(" "));
-    let tmp = p.with_extension("sshclient-tmp"); std::fs::write(&tmp, t)?; std::fs::rename(tmp, p)?; Ok(())
+    let p = std::fs::canonicalize(&p).unwrap_or(p); // a link into a dotfiles folder stays a link
+    let raw = match std::fs::read(&p) { Ok(b) => b, Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![], Err(e) => return Err(e.into()) };
+    let mut lines: Vec<&[u8]> = raw.split_inclusive(|b| *b == b'\n').collect();
+    if replace { std::fs::write(p.with_extension("old"), &raw)?; let mut bad = vec![]; loop { let left: String = lines.iter().enumerate().map(|(i, l)| if bad.contains(&i) { "\n".into() } else { String::from_utf8_lossy(l).into_owned() }).collect();
+        match hostkeys::check(&left, &h.addr, h.port, k) { Verdict::Changed { line } if !bad.contains(&(line - 1)) => bad.push(line - 1), _ => break } }
+        lines = lines.into_iter().enumerate().filter(|(i, _)| !bad.contains(i)).map(|(_, l)| l).collect() }
+    let mut t = lines.concat(); if !t.is_empty() && !t.ends_with(b"\n") { t.push(b'\n') }
+    let key = k.to_openssh()?; t.extend(format!("{} {}\n", hostkeys::name(&h.addr, h.port), key.split_whitespace().take(2).collect::<Vec<_>>().join(" ")).bytes());
+    let tmp = p.with_extension("sshclient-tmp"); std::fs::write(&tmp, t)?; if let Ok(m) = std::fs::metadata(&p) { std::fs::set_permissions(&tmp, m.permissions())?; } std::fs::rename(tmp, p)?; Ok(())
 }
 impl client::Handler for Handler {
     type Error = anyhow::Error;
     async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool> {
-        let core = self.core.upgrade().context("closing")?; let k = k.public_key(); let text = std::fs::read_to_string(known_path(&core)).unwrap_or_default();
+        let core = self.core.upgrade().context("closing")?; let k = k.public_key(); let text = match known_text(&core) { Ok(t) => t, Err(e) => { *lock(&self.why) = Some(format!("{e:#}")); return Ok(false) } };
         let v = hostkeys::check(&text, &self.host.addr, self.host.port, &k); let q = json!({"kind":"trust","host":self.host.name,"address":format!("{}, port {}", self.host.addr, self.host.port),"type":k.algorithm().to_string(),"print":k.fingerprint(HashAlg::Sha256).to_string()});
         let (ask, replace) = match v { Verdict::Known => return Ok(true), Verdict::Revoked { .. } => { *lock(&self.why) = Some("This server's key is marked as revoked in known_hosts".into()); return Ok(false) }
             Verdict::Unknown | Verdict::OtherType { .. } => (q, false),
@@ -148,7 +155,7 @@ async fn connect(core: &Arc<Core>, host: &Host, depth: u8) -> Result<Arc<Conn>> 
     if host.telnet { bail!("{} is a telnet server, and this needs SSH", host.name) }
     // Two servers that jump through each other would wait on each other's lock for ever.
     let (mut seen, mut next) = (vec![host.id.clone()], host.jump.clone()); while !next.is_empty() && !next.contains(',') && seen.len() < 8 { let j = jump(core, &next)?; if seen.contains(&j.id) { bail!("These servers use each other as jump host. Change the jump host of {}", j.name) } seen.push(j.id); next = j.jump }
-    let text = std::fs::read_to_string(known_path(core)).unwrap_or_default(); let mut pref = Preferred::DEFAULT.clone(); pref.key = hostkeys::prefer(&text, &host.addr, host.port, pref.key.to_vec()).into();
+    let text = known_text(core)?; let mut pref = Preferred::DEFAULT.clone(); pref.key = hostkeys::prefer(&text, &host.addr, host.port, pref.key.to_vec()).into();
     let cfg = Arc::new(client::Config { nodelay: true, preferred: pref, keepalive_interval: Some(Duration::from_secs(20)), keepalive_max: 6, ..Default::default() });
     let (forwards, why): (Forwards, Arc<Mutex<Option<String>>>) = Default::default(); let hd = Handler { core: Arc::downgrade(core), host: host.clone(), forwards: forwards.clone(), why: why.clone(), asking: Default::default() }; let asking = hd.asking.clone();
     let (r, via) = if host.jump.is_empty() {
@@ -266,20 +273,22 @@ pub fn quote(t: &str) -> String { format!("'{}'", t.replace('\'', r"'\''")) }
 
 impl Conn {
     /// The password for sudo: this session's, then Keychain, then ask.
-    pub async fn sudo_password(&self, core: &Core, again: bool) -> Option<String> {
+    pub async fn sudo_password(&self, core: &Core, again: bool, stale: impl Fn() -> bool) -> Option<String> {
         let slot = format!("{}:sudo", self.host.id);
         if again { *lock(&self.sudo) = None; secrets::delete(slot.clone()).await }
         if let Some(p) = lock(&self.sudo).clone() { return Some(p) } if !again && let Some(p) = secrets::get(slot.clone()).await { *lock(&self.sudo) = Some(p.clone()); return Some(p) }
         if !again && !self.host.password.is_empty() { *lock(&self.sudo) = Some(self.host.password.clone()); return Some(self.host.password.clone()) }
-        let a = core.ask_while(json!({"kind":"sudo","host":self.host.name,"user":self.host.user,"again":again}), || self.h.is_closed()).await.ok().flatten()?; let p = s(&a, "text").to_string(); if a["save"] == true { let _ = secrets::set(slot, p.clone()).await; } *lock(&self.sudo) = Some(p.clone()); Some(p)
+        let a = core.ask_while(json!({"kind":"sudo","host":self.host.name,"user":self.host.user,"again":again}), || self.h.is_closed() || stale()).await.ok().flatten()?; if stale() { return None } let p = s(&a, "text").to_string(); if a["save"] == true { let _ = secrets::set(slot, p.clone()).await; } *lock(&self.sudo) = Some(p.clone()); Some(p)
     }
     /// Starts a command as root through "sudo su". Returns the channel once the command runs. One retry after a wrong password.
     pub async fn as_root(&self, core: &Core, cmd: &str) -> Result<Channel<client::Msg>> {
+        // Logged in as root already, and such servers often have no sudo at all.
+        if self.host.user == "root" { let ch = self.h.channel_open_session().await?; ch.exec(true, cmd).await?; return Ok(ch) }
         for again in [false, true] { let n = nonce(); let mut ch = self.h.channel_open_session().await?;
             ch.exec(true, format!("exec sudo -S -p ask{n} su -c {}", quote(&format!("echo ready{n} >&2; {cmd}")))).await?; let (mut e, mut sent) = (String::new(), false);
             loop { match tokio::time::timeout(Duration::from_secs(20), ch.wait()).await.map_err(|_| anyhow!("sudo did not answer"))? {
                 Some(ChannelMsg::ExtendedData { data, .. }) => { e += &String::from_utf8_lossy(&data); if e.contains(&format!("ready{n}")) { return Ok(ch) }
-                    match e.matches(&format!("ask{n}")).count() { 1 if !sent => { sent = true; let Some(p) = self.sudo_password(core, again).await else { bail!("Cancelled") }; ch.data_bytes(format!("{p}\n").into_bytes()).await? } 2.. => { let _ = ch.close().await; break } _ => {} } }
+                    match e.matches(&format!("ask{n}")).count() { 1 if !sent => { sent = true; let Some(p) = self.sudo_password(core, again, || false).await else { bail!("Cancelled") }; ch.data_bytes(format!("{p}\n").into_bytes()).await? } 2.. => { let _ = ch.close().await; break } _ => {} } }
                 Some(ChannelMsg::Data { .. }) | Some(ChannelMsg::Success) | Some(ChannelMsg::WindowAdjusted { .. }) | Some(ChannelMsg::Eof) => {}
                 Some(ChannelMsg::ExitStatus { .. }) | None => { let t = e.replace(&format!("ask{n}"), ""); bail!("{}", if t.trim().is_empty() { "This server did not allow sudo su" } else { t.trim() }) } _ => {} } } }
         bail!("sudo refused the password")

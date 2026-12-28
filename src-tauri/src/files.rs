@@ -59,6 +59,7 @@ pub async fn call(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
 }
 async fn run(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
     let conn = lock(&core.panes).get(&id).ok_or(anyhow!("Connect to a server first"))?.conn.clone(); let path = s(a, "path").to_string();
+    let path = match path.strip_prefix('~') { Some(rest) if cmd == "ls" && (rest.is_empty() || rest.starts_with('/')) => { let home = match &conn { None => core.home.to_string_lossy().into_owned(), Some(c) if a["root"] == true => "/root".into(), Some(c) => crate::ssh::exec(&c.h, "echo \"$HOME\"").await?.0.trim().to_string() }; format!("{home}{rest}") } _ => path };
     if cmd == "copy" { // from one server to another, through a folder on this Mac that is removed again
         let to = lock(&core.panes).get(&(a["to"].as_u64().unwrap_or(0) as u32)).and_then(|p| p.conn.clone()).ok_or(anyhow!("The other server is not connected"))?; let from = conn.context("Copy starts on a server")?; let (f, t) = (side(core, &from, a["root"] == true).await?, side(core, &to, a["toRoot"] == true).await?);
         let tmp = std::env::temp_dir().join(format!("sshclient-{}", crate::nonce())); fs::create_dir(&tmp).await?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).await?; }
@@ -72,12 +73,13 @@ async fn run(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
         "write" => {
             // Opened again since? Then someone else changed it. Never overwrite silently.
             let old = f.metadata(path.clone()).await.ok(); if a["new"] == true && old.is_some() { bail!("That name is taken") } if a["force"] != true && let (Some(m), Some(t)) = (&old, a["time"].as_u64()) && m.mtime != Some(t as u32) { return Ok(json!({"changed":true})) }
+            if old.is_some() && let Err(e) = f.open_with_flags(path.clone(), OpenFlags::WRITE).await { bail!("Not saved, the old file is unchanged: {}", ftp(e)) }
             // Written into the same file, so its links, ACLs, SELinux context and extra attributes stay. A copy of
             // the old content is kept beside it until the new one is fully written.
             let text = s(a, "text").as_bytes(); let tmp = beside(&path, &format!(".sshclient-{}", &crate::nonce()[..6])); let mut kept = None;
             if old.is_some() && let Ok(mut r) = f.open(path.clone()).await { let mut was = vec![]; r.read_to_end(&mut was).await?;
                 match f.open_with_flags(tmp.clone(), OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE).await {
-                    Ok(mut h) => { let w = async { h.write_all(&was).await?; h.shutdown().await?; Ok::<_, anyhow::Error>(()) }.await; if let Err(e) = w { let _ = f.remove_file(tmp.clone()).await; return Err(e.context("Not saved, the old file is unchanged")) } kept = Some(was) }
+                    Ok(mut h) => { private(&f, &tmp).await; let w = async { h.write_all(&was).await?; h.shutdown().await?; Ok::<_, anyhow::Error>(()) }.await; if let Err(e) = w { let _ = f.remove_file(tmp.clone()).await; return Err(e.context("Not saved, the old file is unchanged")) } kept = Some(was) }
                     Err(_) => {} } } // a folder that takes no new files
             let w = async { let mut h = f.create(path.clone()).await.map_err(ftp)?; h.write_all(text).await?; h.shutdown().await?; Ok::<_, anyhow::Error>(()) }.await;
             if let Err(e) = w {
@@ -112,11 +114,11 @@ async fn remove(f: &SftpSession, p: String) -> Result<()> { let m = f.symlink_me
 async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir: String) -> Result<u32> {
     let name = from.file_name().context("no name")?.to_string_lossy().into_owned(); let mut to = join(&dir, &name); let m = fs::metadata(&from).await?;
     check(core)?;
-    if m.is_dir() { let _ = f.create_dir(to.clone()).await; let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { n += Box::pin(put(core, f, who, e.path(), to.clone())).await? } return Ok(n) }
+    if m.is_dir() { if f.create_dir(to.clone()).await.is_ok() { #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o777 | m.permissions().mode() & 0o777 | 0o700); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to.clone(), x).await; } } } let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { if fs::metadata(e.path()).await.is_err() { continue } n += Box::pin(put(core, f, who, e.path(), to.clone())).await? } return Ok(n) }
     // A symlink stays a symlink: the file it points to gets the new content.
     if f.metadata(to.clone()).await.is_ok_and(|m| m.is_dir()) { bail!("A folder with the name {name} is already there") }
     if f.symlink_metadata(to.clone()).await.is_ok_and(|m| m.is_symlink()) && let Ok(real) = f.canonicalize(to.clone()).await { to = real.to_string() }
-    let part = beside(&to, &format!(".{}.part", &crate::nonce()[..6])); let (mut r, mut w) = (fs::File::open(&from).await?, f.create(part.clone()).await.map_err(ftp)?); let (mut b, mut n, mut t) = (vec![0; 256 << 10], 0u64, Instant::now());
+    let part = beside(&to, &format!(".{}.part", &crate::nonce()[..6])); let (mut r, mut w) = (fs::File::open(&from).await?, f.create(part.clone()).await.map_err(ftp)?); private(f, &part).await; let (mut b, mut n, mut t) = (vec![0; 256 << 10], 0u64, Instant::now());
     let sent = async { loop { check(core)?; let k = r.read(&mut b).await?; if k == 0 { break } w.write_all(&b[..k]).await?; n += k as u64; progress(core, &name, true, n, m.len(), &mut t, false) } w.shutdown().await?; Ok::<_, anyhow::Error>(()) }.await;
     if let Err(e) = sent { let gone = f.remove_file(part.clone()).await.is_err(); progress(core, &name, true, n, m.len(), &mut t, true); if !gone { return Err(e) }
         lock(&core.parts).push((who.0.into(), who.1, part.clone())); bail!("The upload was cut off. {part} is left on the server and is removed when you open files there again") }
@@ -125,6 +127,10 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
     if let Some(o) = &old && let Ok(mut x) = f.metadata(to.clone()).await && (x.uid, x.gid) != (o.uid, o.gid) { x.uid = o.uid; x.gid = o.gid; x.permissions = None; x.size = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to.clone(), x).await; }
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let mode = old.and_then(|m| m.permissions).unwrap_or(m.permissions().mode() & 0o777) & 0o7777; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o7777 | mode); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to, x).await; } }
     progress(core, &name, true, n, m.len(), &mut t, true); Ok(1)
+}
+/// Only the owner may read a file that is still being written. Its real mode is set afterwards.
+async fn private(f: &SftpSession, path: &str) {
+    if let Ok(mut x) = f.metadata(path.to_string()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o7777 | 0o600); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(path.to_string(), x).await; }
 }
 /// A file arrives with the permissions it had, so a private key stays private and a script stays runnable.
 pub(crate) async fn keep_mode(at: &Path, mode: u32) {
@@ -140,7 +146,7 @@ fn pick(d: &Path, n: &str, taken: impl Fn(&Path) -> bool) -> PathBuf { let n = n
 async fn take(core: &Core, f: &SftpSession, from: String, to: PathBuf) -> Result<()> {
     let m = f.metadata(from.clone()).await.map_err(ftp)?; check(core)?;
     if !m.is_dir() && !m.is_regular() && m.permissions.is_some_and(|p| p & 0o170000 != 0) { bail!("{} is not a regular file", base(&from)) }
-    if m.is_dir() { fs::create_dir_all(&to).await?; let mut seen = std::collections::HashSet::new(); for e in f.read_dir(from.clone()).await.map_err(ftp)? { let n = e.file_name().to_string(); if n.contains('/') || n == ".." { continue }
+    if m.is_dir() { fs::create_dir_all(&to).await?; if let Some(p) = m.permissions { keep_mode(&to, p | 0o700).await } let mut seen = std::collections::HashSet::new(); for e in f.read_dir(from.clone()).await.map_err(ftp)? { let n = e.file_name().to_string(); if n.contains('/') || n == ".." { continue }
         let link = e.metadata().is_symlink();
         if link { if !f.metadata(join(&from, &n)).await.is_ok_and(|m| m.is_regular()) { continue } } else if !(e.metadata().is_dir() || e.metadata().is_regular()) { continue }
         let mut at = to.join(&n); if !seen.insert(n.to_lowercase()) { at = free(&to, &n) }

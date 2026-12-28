@@ -32,6 +32,8 @@ fn load(p: &Path) -> Result<Book> {
         let r = w.worksheet_range(&n)?;
         let mut it = r.rows().map(|r| r.iter().map(text).collect::<Vec<_>>());
         let mut s = Sheet { head: it.next().unwrap_or_default(), ..Default::default() };
+        // Two columns with one heading are both kept: the second becomes "name 2".
+        for i in 1..s.head.len() { let h = s.head[i].clone(); if !h.is_empty() && s.head[..i].contains(&h) { s.head[i] = (2..).map(|k| format!("{h} {k}")).find(|x| !s.head.contains(x)).unwrap() } }
         let all: Vec<Vec<String>> = it.filter(|r| r.iter().any(|c| !c.is_empty())).collect();
         // A column typed by hand without a heading gets one, so a save does not drop it.
         for i in 0..all.iter().map(Vec::len).max().unwrap_or(0) { if s.head.get(i).is_none_or(|h| h.is_empty()) && all.iter().any(|r| r.get(i).is_some_and(|c| !c.is_empty())) { while s.head.len() <= i { s.head.push(String::new()) } s.head[i] = format!("column {}", i + 1) } }
@@ -44,7 +46,8 @@ fn load(p: &Path) -> Result<Book> {
                 if s.rows.contains_key(&id) { new_id() } else { id } });
             row.insert("id".into(), id.clone()); s.order.push(id.clone()); s.rows.insert(id, row);
         }
-        book.insert(n, s);
+        // "hosts" typed by hand is still the Hosts sheet.
+        let n = SHEETS.iter().find(|x| x.0.eq_ignore_ascii_case(&n)).map_or(n, |x| x.0.to_string()); book.insert(n, s);
     }
     Ok(book)
 }
