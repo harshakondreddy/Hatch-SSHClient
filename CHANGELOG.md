@@ -2,6 +2,7 @@
 
 ## 0.4.5
 
+- Update and restart no longer asks a second time before closing open terminals.
 - A terminal picked from a split tab's pane list is the one you see, so snippets and Cmd+W never reach a hidden one.
 - Run on many keeps its results when a password question is cancelled.
 - Terminals keep the right size after a quick drag and drop and when the file panel hides.

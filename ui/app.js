@@ -455,7 +455,9 @@ async function updatesPage(p) {
     Object.assign(upd, {busy: 'install', step: 'Downloading and checking…', pct: null}); draw_(); await saveCfg();
     try { await api('update_install') } catch (e) { upd.busy = null; draw_(); return toast(e, 6000) }
     Object.assign(upd, {step: 'Restarting', pct: 100}); draw_();
-    if (inApp) { upd.busy = null; draw_(); toast(`Hatch ${upd.latest} is installed. It opens when this one quits`, 6000); return act('quit') }
+    if (inApp) { upd.busy = null; draw_(); toast(`Hatch ${upd.latest} is installed. It opens when this one quits`, 6000);
+      // The button already said open terminals close. An unsaved file or a running copy still asks.
+      return edit.dirty?.() || [...moving.values()].some(m => !m.end) ? act('quit') : native('quit') }
     upd = {current: upd.latest, latest: upd.latest}; draw_(); toast(`Hatch ${upd.current} is installed (demo)`);
   };
 }
