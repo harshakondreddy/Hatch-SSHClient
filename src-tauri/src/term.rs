@@ -59,14 +59,16 @@ pub async fn files(core: &Arc<Core>, id: u32, host: &str) -> Result<V> {
 /// The connection is gone: tell the file sessions that used it. Terminals notice by themselves.
 pub fn lost(core: &Core, host: &str) { let mut p = lock(&core.panes); let gone: Vec<u32> = p.iter().filter(|(_, p)| p.files && p.host == host && p.conn.as_ref().is_some_and(|c| c.h.is_closed())).map(|(i, _)| *i).collect(); for i in &gone { p.remove(i); } drop(p); for i in gone { ended(core, i, None, true) } }
 
-pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, run: &str) -> Result<V> {
+pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, run: &str, kube: &str) -> Result<V> {
     if id == 0 || lock(&core.panes).contains_key(&id) { bail!("That terminal is already open") }
-    if host == "local" { return local(core, id, cols, rows, run) }
+    if host == "local" { return local(core, id, cols, rows, run, kube) }
     let h = core.host(host)?; if h.telnet { return plain(core, id, h, cols, rows).await }
     let conn = ssh::get(core, &h).await?;
-    // sshd allows 10 sessions on a connection. Seven terminals, then the next one, so files and figures still fit.
-    let conn = if lock(&core.panes).values().filter(|p| p.conn.as_ref().is_some_and(|c| Arc::ptr_eq(c, &conn))).count() >= 7 { ssh::another(core, &h, &conn).await? } else { conn };
-    let (conn, ch) = match conn.h.channel_open_session().await { Ok(ch) => (conn, ch), Err(_) => { let c = ssh::another(core, &h, &conn).await?; let ch = c.h.channel_open_session().await.map_err(|e| anyhow!("{} does not allow another terminal: {e}", h.name))?; (c, ch) } };
+    let (mut conn, mut refused) = (conn, 0);
+    let (_seat, ch) = loop {
+        if let Some(seat) = ssh::seat(core, &conn) { match conn.h.channel_open_session().await { Ok(ch) => break (seat, ch), Err(e) => { refused += 1; if refused > 2 { bail!("{} does not allow another terminal: {e}", h.name) } } } }
+        conn = ssh::another(core, &h, &conn).await?;
+    };
     ch.request_pty(true, "xterm-256color", cols as u32, rows as u32, 0, 0, &[]).await?;
     let ask = format!("\x1b]777;{}\x07Password for root: ", nonce()); // the number is invisible, only we know it
     if conn.host.forward { let _ = ch.agent_forward(false).await; }
@@ -127,14 +129,32 @@ async fn plain(core: &Arc<Core>, id: u32, h: ssh::Host, cols: u16, rows: u16) ->
         drop(log); let h = lock(&core2.panes).remove(&id).map(|p| p.host); ended(&core2, id, if lost { None } else { Some(0) }, lost); if let Some(h) = h { ssh::release(&core2, &h).await } });
     Ok(json!({"follow":false,"user":h.user}))
 }
-fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str) -> Result<V> {
+/// Removes key files a quit or a crash left behind.
+pub fn forget_keys(data: &std::path::Path) { let _ = std::fs::remove_dir_all(data.join("kube-run")); }
+struct KeyFile(std::path::PathBuf);
+impl Drop for KeyFile { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+impl KeyFile {
+    fn new(data: &std::path::Path, text: &str) -> Result<KeyFile> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let dir = data.join("kube-run"); std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        let file = dir.join(crate::nonce()); let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file)?;
+        let key = KeyFile(file); f.write_all(text.as_bytes())?; Ok(key)
+    }
+}
+// macOS bash has a plain prompt. Color it once, after the profile files, unless the user set their own.
+const MAC_PROMPT: &str = r#"[ "$PS1" = '\h:\W \u\$ ' ] && PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '; unset PROMPT_COMMAND"#;
+fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str) -> Result<V> {
     let size = |c, r| PtySize { cols: c, rows: r, pixel_width: 0, pixel_height: 0 }; let pty = native_pty_system().openpty(size(cols, rows))?;
-    let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()); let mut c = CommandBuilder::new(&sh); c.arg("-l"); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.env("BASH_SILENCE_DEPRECATION_WARNING", "1"); if std::env::var("LANG").is_err() { c.env("LANG", "en_US.UTF-8") } c.cwd(&core.home);
+    let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()); let mut c = CommandBuilder::new(&sh); c.arg("-l"); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.env("BASH_SILENCE_DEPRECATION_WARNING", "1"); c.env("CLICOLOR", "1"); if sh.ends_with("bash") { c.env("PROMPT_COMMAND", MAC_PROMPT) } if std::env::var("LANG").is_err() { c.env("LANG", "en_US.UTF-8") } c.cwd(&core.home);
+    // kubectl works here too: the one inside the app, after any of your own.
+    if let Some(d) = crate::kube::inside() { c.env("PATH", format!("{}:{}", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()), d.display())) }
+    // A pasted kubeconfig, for a pod shell or live logs: a private file that lasts as long as this terminal.
+    let key = if kube.is_empty() { None } else { let k = KeyFile::new(&core.data, kube)?; c.env("KUBECONFIG", &k.0); c.env("HATCH_KUBECONFIG", &k.0); Some(k) };
     let mut kid = pty.slave.spawn_command(c)?; drop(pty.slave); let pid = kid.process_id(); let mut rd = pty.master.try_clone_reader()?; let mut wr = pty.master.take_writer()?; let master = Mutex::new(pty.master); let mut killer = kid.clone_killer();
     let (tx, mut rx) = mpsc::unbounded_channel(); let first = tx.clone(); let start = [core.setting("startMac"), run.into()].join("\n"); let credit = Arc::new(Semaphore::new(WINDOW)); lock(&core.panes).insert(id, Pane { host: "local".into(), tx, credit: credit.clone(), conn: None, files: false, gone: Default::default(), todo: Default::default(), pid, armed: Default::default(), echo: Default::default(), bash: false, _via: None });
     let mut log = Log::start(core, "This Mac");
     std::thread::spawn(move || { while let Some(c) = rx.blocking_recv() { match c { Cmd::Input(b) => { if wr.write_all(&b).and_then(|_| wr.flush()).is_err() { break } } Cmd::Size(c, r) => { let _ = lock(&master).resize(size(c, r)); } Cmd::Close => { let _ = killer.kill(); break } } } });
     let (core, rt) = (core.clone(), tokio::runtime::Handle::current());
-    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); while let Ok(n) = rd.read(&mut b) { if n == 0 { break } if let Some((tx, t)) = todo.take() { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } if let Ok(p) = rt.block_on(credit.acquire_many(n as u32)) { p.forget() } if let Some(l) = &mut log { l.add(&b[..n]) } core.send(id, &b[..n]) } drop(log); let code = kid.wait().ok().map(|s| s.exit_code()); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
+    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); while let Ok(n) = rd.read(&mut b) { if n == 0 { break } if let Some((tx, t)) = todo.take() { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } if let Ok(p) = rt.block_on(credit.acquire_many(n as u32)) { p.forget() } if let Some(l) = &mut log { l.add(&b[..n]) } core.send(id, &b[..n]) } drop(key); drop(log); let code = kid.wait().ok().map(|s| s.exit_code()); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
     Ok(json!({"follow":true,"user":std::env::var("USER").unwrap_or_default()}))
 }

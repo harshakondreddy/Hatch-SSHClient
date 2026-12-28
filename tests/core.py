@@ -113,6 +113,29 @@ esac
     ok('a strange name is refused','err' in api('kube_text',{'cluster':'c1','kind':'pods','ns':'shop','name':'x;id','what':'logs'}))
     ok('a paste cluster without its text asks to paste again','paste it again' in api('kube',{'cluster':'c3','kind':'pods'}).get('err',''))
     ok('pasted text goes on the input',api('kube',{'cluster':'c3','kind':'pods','config':'PASTED-KEY'}).get('ok') and 'STDIN PASTED-KEY' in log.read_text()); ok('and into no file',sh(f'grep -rl PASTED-KEY {home}').stdout=='')
+    # A pod shell or live logs with a pasted kubeconfig: a private file while that terminal is open
+    out=pathlib.Path('/tmp/sc-key'); out.unlink(missing_ok=True)
+    api('open',{'id':930,'host':'local','cols':200,'rows':24,'kube':'PASTED-TERM','run':'{ stat -c %a "$HATCH_KUBECONFIG"; cat "$HATCH_KUBECONFIG"; echo; echo "$HATCH_KUBECONFIG"; } > /tmp/sc-key'})
+    for _ in range(50):
+        if out.exists() and out.read_text().count('\n')==3: break
+        time.sleep(.1)
+    got=out.read_text().split('\n') if out.exists() else ['','','']; ok('a terminal gets the pasted kubeconfig, private',got[0]=='600' and got[1]=='PASTED-TERM' and pathlib.Path(got[2]).exists(),str(got))
+    api('close',{'id':930})
+    for _ in range(50):
+        if not pathlib.Path(got[2] or '/none').exists(): break
+        time.sleep(.1)
+    ok('and the file goes when the terminal closes',bool(got[2]) and not pathlib.Path(got[2]).exists()); out.unlink(missing_ok=True)
+    # A k3s server: no kubectl of its own, and the admin kubeconfig in k3s's place
+    stub=K.read_text(); K.unlink(); S=pathlib.Path('/usr/local/bin/sc-stub'); S.write_text(stub); os.chmod(S,0o755)
+    k3s=pathlib.Path('/usr/local/bin/k3s'); k3s.write_text('#!/bin/sh\necho "K3S $KUBECONFIG $1" >> /tmp/sc-kube.log\nshift; exec /usr/local/bin/sc-stub "$@"\n'); os.chmod(k3s,0o755)
+    Y=pathlib.Path('/etc/rancher/k3s/k3s.yaml'); had=Y.exists(); Y.parent.mkdir(parents=True,exist_ok=True); Y.write_text('x\n'); os.chmod(Y,0o644); log.write_text('')
+    api('kube_close',{'cluster':'c1'}); r=api('kube',{'cluster':'c1','kind':'pods'}); ok('a k3s server without kubectl works',r.get('ok',[{}])[0].get('status')=='CrashLoopBackOff' and 'K3S /etc/rancher/k3s/k3s.yaml kubectl' in log.read_text(),str(r)[:200]+log.read_text()[:200])
+    k3s.unlink(); S.unlink(); had or Y.unlink()
+    # A cluster that does not answer says what to do about it
+    for addr,want in (('127.0.0.1:6443','Change the server line'),('10.1.2.3:6443','connect the VPN')):
+        K.write_text(f'#!/bin/sh\necho "The connection to the server {addr} was refused - did you specify the right host or port?" >&2; exit 1\n'); os.chmod(K,0o755)
+        e=api('kube',{'cluster':'c2','kind':'pods'}).get('err',''); ok(f'no answer from {addr} says what to do',want in e,e)
+    K.write_text(stub); os.chmod(K,0o755)
     for c in ('c1','c2','c3'): api('kube_close',{'cluster':c})
     ok('disconnecting lets the server connection go',until(lambda:sh("pgrep -f 'sshd.*scfre[e]'").stdout=='',6000),sh("pgrep -af 'sshd.*scfre[e]'").stdout[:200])
     K.unlink(); e1=api('kube',{'cluster':'c1','kind':'pods'}).get('err',''); e2=api('kube',{'cluster':'c2','kind':'pods'}).get('err',''); ok('without kubectl it says so plainly','kubectl is not installed on plain' in e1 and 'kubectl is not installed on this Mac' in e2,e1+' | '+e2); api('kube_close',{'cluster':'c1'})

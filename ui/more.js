@@ -5,14 +5,16 @@ export const init = a => { A = a };
 // ---------- many servers at once: ⌘-click, ⇧-click or draw a box; drag the picked ones onto a group to move them
 export const picked = new Set();
 let last = null, swept = 0;
+// The bar sits beside This Mac, where there is room. Scrolled past it, or with no room, it floats at the bottom.
 const rows = () => [...document.querySelectorAll('#sl [data-h]')].filter(x => x.dataset.h !== 'local' && !x.dataset.h.startsWith('quick:'));
 function paint() {
   for (const x of rows()) x.classList.toggle('pick2', picked.has(x.dataset.h));
   let bar = document.getElementById('picked');
-  if (!picked.size) return bar?.remove();
+  if (!picked.size) { return bar?.remove() }
   if (!bar) { bar = document.createElement('div'); bar.id = 'picked'; A.$('lb').append(bar) }
   bar.innerHTML = `<b>${picked.size} selected</b><button class="btn main" data-o="tabs">Connect in tabs</button><button class="btn" data-o="split">Connect side by side</button><button class="btn" data-o="run">Run a command</button><button class="ib" data-o="clear" aria-label="Clear the selection">${A.I('x', 13)}</button>`;
   bar.onclick = e => { e.stopPropagation(); const o = e.target.closest('[data-o]')?.dataset.o; if (o === 'run') A.many([...picked]); if (o === 'tabs') openPicked(false); if (o === 'split') openPicked(true); if (o === 'clear') { picked.clear(); paint() } };
+  A.$('lb').append(bar);
 }
 export const repaint = () => { if (picked.size) paint() };
 // Escape lets go of a selection before it closes the screen.
@@ -87,9 +89,13 @@ export async function logsPage(page) {
   const line = (label, small, ctl) => `<div class="line"><span>${label}${small ? `<br><small>${small}</small>` : ''}</span>${ctl}</div>`;
   const L = await A.api('logs').catch(() => []) ?? [];
   const total = L.reduce((n, x) => n + x.size, 0);
-  page.innerHTML = `<div class="card">${line('Record every session', 'What the server prints. A password you type is not printed, so it is not recorded', `<input type="checkbox" class="sw" id="lg" aria-label="Record every session"${cfg.logs ? ' checked' : ''}>`)}${line('Keep for', 'Older logs are deleted', `<select class="field" id="ld" aria-label="Days to keep" style="width:130px">${[2, 5].map(n => `<option value="${n}"${+cfg.logDays === n ? ' selected' : ''}>${n} days</option>`).join('')}</select>`)}${line('Most space used', 'The oldest go first', `<select class="field" id="lm" aria-label="Most space" style="width:130px">${[10, 25, 50].map(n => `<option value="${n}"${+cfg.logMb === n ? ' selected' : ''}>${n} MB</option>`).join('')}</select>`)}</div><h4>Saved logs · ${L.length} · ${size(total)}</h4><div class="card">${L.map(x => `<div class="line" data-id="${esc(x.id)}"><span>${esc(x.name)}<br><small>${when(x.time)} · ${size(x.size)}${x.open ? ' · still recording' : ''}</small></span><button class="btn" data-v>Open</button><button class="ib" data-d aria-label="Delete this log">${A.I('bin', 14)}</button></div>`).join('') || '<p class="note" style="padding-top:11px">No logs yet. Connect to a server and they appear here.</p>'}</div>${L.length ? '<p style="text-align:right;margin:8px 0"><button class="btn red" id="lc">Delete all logs</button></p>' : ''}`;
+  page.innerHTML = `<div class="card">${line('Record every session', 'What the server prints. A password you type is not printed, so it is not recorded', `<input type="checkbox" class="sw" id="lg" aria-label="Record every session"${cfg.logs ? ' checked' : ''}>`)}${line('Keep for', 'Older logs are deleted', `<select class="field" id="ld" aria-label="Days to keep" style="width:130px">${[2, 5].map(n => `<option value="${n}"${+cfg.logDays === n ? ' selected' : ''}>${n} days</option>`).join('')}</select>`)}${line('Most space used', 'The oldest go first', `<select class="field" id="lm" aria-label="Most space" style="width:130px">${[10, 25, 50].map(n => `<option value="${n}"${+cfg.logMb === n ? ' selected' : ''}>${n} MB</option>`).join('')}</select>`)}</div><h4>Saved logs · ${L.length} · ${size(total)}</h4><input class="field" id="lq" type="search" placeholder="Search all logs" aria-label="Search all logs" spellcheck="false" autocapitalize="off" autocorrect="off" style="width:100%;margin-bottom:8px"><div class="card" id="lf" hidden></div><div class="card" id="ll">${L.map(x => `<div class="line" data-id="${esc(x.id)}"><span>${esc(x.name)}<br><small>${when(x.time)} · ${size(x.size)}${x.open ? ' · still recording' : ''}</small></span><button class="btn" data-v>Open</button><button class="ib" data-d aria-label="Delete this log">${A.I('bin', 14)}</button></div>`).join('') || '<p class="note" style="padding-top:11px">No logs yet. Connect to a server and they appear here.</p>'}</div>${L.length ? '<p style="text-align:right;margin:8px 0"><button class="btn red" id="lc">Delete all logs</button></p>' : ''}`;
   const keep = () => { cfg.logs = A.$('lg').checked; cfg.logDays = +A.$('ld').value; cfg.logMb = +A.$('lm').value; A.keepCfg() };
-  page.onchange = keep;
+  page.onchange = e => { if (e.target.id !== 'lq') keep() };
+  let wait = 0, turn = 0;
+  A.$('lq').oninput = () => { clearTimeout(wait); const q = A.$('lq').value.trim(), mine = ++turn; if (!q) { A.$('lf').hidden = true; A.$('ll').hidden = false; return }
+    wait = setTimeout(async () => { const R = await A.api('log_find', {q}).catch(() => null), f = A.$('lf'); if (!f || mine !== turn || !R) return; const at = t => { const i = t.toLowerCase().indexOf(q.toLowerCase()), from = Math.max(0, i - 40); return (from ? '…' : '') + esc(t.slice(from, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length, i + 120)) };
+      f.innerHTML = R.hits.map(x => `<div class="line" data-id="${esc(x.id)}"><span style="min-width:0;overflow:hidden"><code style="white-space:pre;display:block;overflow:hidden;text-overflow:ellipsis">${at(x.line)}</code><small>${esc(x.name)} · ${when(x.time)}</small></span><button class="btn" data-v>Open</button></div>`).join('') + (R.more ? '<p class="note">More lines match. Type more to narrow it down.</p>' : '') || '<p class="note" style="padding-top:11px">Nothing found in the saved logs.</p>'; f.hidden = false; A.$('ll').hidden = true }, 200) };
   page.onclick = async e => {
     if (e.target.id === 'lc') { if (!e.target.sure) { e.target.sure = true; e.target.textContent = 'Delete them for good?'; return } await A.api('log_drop', {}); return logsPage(page) }
     const id = e.target.closest('[data-id]')?.dataset.id; if (!id) return;

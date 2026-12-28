@@ -41,7 +41,7 @@ I am a DevOps engineer, and I built Hatch around my own day: log in as a user, `
 | Storage | One `.xlsx` spreadsheet |
 | Tests | Python and Playwright against real Linux SSH servers |
 | Releases | GitHub Actions on a macOS runner |
-| Read-only cluster view | `kubectl`, on a server or on this Mac |
+| Read-only cluster view | Nothing: `kubectl` comes inside Hatch. A server cluster uses the server's `kubectl` or `k3s` |
 
 ## Download and install
 
@@ -56,7 +56,9 @@ If macOS says the app is damaged, remove the download mark and open it again:
 
 The first time you connect to a server on your own network, macOS asks for permission to use the local network. Allow it.
 
-To update, quit Hatch and repeat the steps with the newer file. Your servers and settings stay.
+To update, open **Settings > Updates** and choose **Check for updates**, then **Update and restart**. You need the steps above only once. Your servers and settings stay.
+
+Versions before 0.4.2 have no Updates page: install 0.4.2 by hand once.
 
 ## First steps
 
@@ -135,10 +137,10 @@ To update, quit Hatch and repeat the steps with the newer file. Your servers and
 ### Kubernetes (read only)
 ![Pods in a cluster, with their status](docs/screenshots/kubernetes.png)
 
-- Use `kubectl` on a server, or on this Mac with a kubeconfig file or pasted text
+- Paste a kubeconfig or pick its file: the `kubectl` inside Hatch is used, also for a pod shell and live logs. Or use `kubectl` or `k3s` on a server. Works with k3s
 - Workloads, services, config, volume claims, nodes and events; filter by namespace
 - Describe, YAML, logs, follow logs, and a shell inside a pod
-- Secrets stay hidden until you ask. A pasted kubeconfig is never written to a file
+- Secrets stay hidden until you ask. A pasted kubeconfig is written to disk only while a pod shell or live log is open, in a file only you can read
 
 ### Tunnels and snippets
 ![A saved tunnel and the form for a new one](docs/screenshots/tunnels.png)
@@ -190,7 +192,8 @@ Read this before you use it on important servers.
 - **Session logs hold whatever the server prints**, including anything secret a command shows. Turn them off in Settings > Session logs if that matters.
 - **Telnet is not encrypted.** Use it only on a network you trust.
 - Agent forwarding lets that server use your keys while you are connected. It is off unless you turn it on.
-- There is no account, no cloud and no telemetry. The app connects to the servers, proxies and tunnels you set up.
+- There is no account, no cloud and no telemetry. The app connects to the servers, proxies and tunnels you set up, and to GitHub only when you press Check for updates.
+- An update is installed only if it matches the checksum GitHub gives for it and is a newer Hatch. It is not signed with a separate key, so it is as safe as the GitHub account that publishes it.
 - The app is signed without an Apple developer certificate and is not notarized. Releases are built by GitHub Actions from the code in this repository.
 - Personal project, not independently audited.
 

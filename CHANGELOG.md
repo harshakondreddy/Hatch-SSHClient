@@ -1,5 +1,22 @@
 # Changes
 
+## 0.4.2
+
+- Safety: after a reconnect, Hatch types `cd` only for a plain folder name, and never when a startup command runs
+- Opening many terminals to one server at once, or many reconnecting together, now all connect
+- **Check for updates** in Settings: Hatch downloads the new release, checks it, and restarts into it. No more installer
+- Pod shell and live logs work with a pasted kubeconfig too. It is in a private file only while that terminal is open
+- A detected system shows its logo in place of the server icon, instead of two letters. A Linux without a logo shows the penguin (logos from Simple Icons)
+- A red ring on the tabs of production servers, also in the list of a split tab
+- Search across all session logs
+- Cmd-click a server's "localhost" link, or one only the server can reach, and it opens through a tunnel
+- A tab you left gets a dot when a command longer than 10 seconds ends
+- Reconnect automatically is on for new setups, and goes back to root and to your folder. The Mac stays awake while a command runs. A silent link is given two minutes instead of one
+- `kubectl` comes inside Hatch: paste a kubeconfig and nothing needs installing. It also works in the terminal on this Mac
+- k3s: a server with only `k3s` works, and its admin kubeconfig is found
+- A clear message when the cluster cannot be reached, or the kubeconfig points to 127.0.0.1
+- The terminal on this Mac has a colored prompt and colored `ls`. A prompt you set yourself is left alone
+
 ## 0.4.1
 
 Added:

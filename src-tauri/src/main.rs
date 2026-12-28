@@ -51,5 +51,6 @@ fn main() {
         .on_menu_event(|h, e| { let _ = h.emit("menu", e.id().0.clone()); })
         .on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested { api, .. } = e { if w.state::<Arc<Core>>().live() > 0 { api.prevent_close(); let _ = w.emit("menu", "quit"); } })
         .invoke_handler(tauri::generate_handler![attach, fast, call, open_url, reveal, pick, quit, fullscreen])
-        .run(tauri::generate_context!()).expect("could not start");
+        .build(tauri::generate_context!()).expect("could not start")
+        .run(|h, e| if let tauri::RunEvent::Exit = e { if let Some(c) = h.try_state::<Arc<Core>>() { c.quitting() } });
 }

@@ -39,6 +39,7 @@ BODY=r'''
     srv(); g.click('#ns'); g.click('#sheet summary'); g.fill('#hn','scp box'); g.fill('#ha','scfree@127.0.0.1:2391'); g.select_option('#hz','scp'); g.click('#sheet #ok'); ok('SCP can be chosen in the form',until(lambda:g.evaluate("()=>ui.D().Hosts.find(h=>h.name==='scp box')?.files")=='scp'))
     # reconnect by itself, only when the setting is on and only for network trouble
     closeall(); srv(); g.click('#ns'); g.fill('#hn','nobody home'); g.fill('#ha','scfree@127.0.0.1:2388'); g.click('#sheet #ok'); until(lambda:'nobody home' in g.inner_text('#sl'))
+    g.click('#left [data-t=gear]'); g.click('#pn [data-g=look]'); ok('reconnecting is on for a new setup',g.is_checked('[data-k=again]')); g.click('[data-k=again]'); g.click('#pd')
     host('nobody home'); until(lambda:'Press Enter to try again' in txt()); ok('with the setting off nothing retries','Trying again' not in txt(),txt()[-200:]); closeall()
     g.click('#left [data-t=gear]'); g.click('#pn [data-g=look]'); g.click('[data-k=again]'); g.click('#pd')
     host('nobody home'); ok('a refused connection is tried again',until(lambda:'Trying again in 3 s (1 of 10)' in txt()),txt()[-200:]); ok('and again, waiting longer',until(lambda:'(2 of 10)' in txt(),9000),txt()[-200:])

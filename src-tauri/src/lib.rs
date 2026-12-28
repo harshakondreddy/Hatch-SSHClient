@@ -12,6 +12,7 @@ mod store;
 mod telnet;
 mod term;
 mod tunnels;
+mod update;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value as V, json};
@@ -27,6 +28,7 @@ pub struct Core {
     pub(crate) logging: Mutex<std::collections::HashSet<String>>, // logs being written
     pub(crate) kube: Mutex<HashMap<String, Arc<ssh::Conn>>>, // the connections of connected clusters
     pub(crate) store: Mutex<store::Store>,
+    awake: Mutex<Option<std::process::Child>>, // keeps the Mac from sleeping while a command runs
     pub(crate) panes: Mutex<HashMap<u32, term::Pane>>,
     pub(crate) conns: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Arc<ssh::Conn>>>>>>,
     pub(crate) tunnels: tokio::sync::Mutex<HashMap<String, tunnels::Running>>,
@@ -56,8 +58,15 @@ fn shown(mut v: V) -> V {
 }
 
 impl Core {
+    /// "caffeinate" ends by itself with the app, and after two hours whatever happens.
+    fn awake(&self, on: bool) {
+        let mut a = lock(&self.awake);
+        if let Some(mut c) = a.take() { let _ = c.kill(); let _ = c.wait(); }
+        if on && cfg!(target_os = "macos") { *a = std::process::Command::new("/usr/bin/caffeinate").args(["-i", "-t", "7200", "-w", &std::process::id().to_string()]).spawn().ok(); }
+    }
     pub fn new(home: PathBuf, data: PathBuf, emit: Emit) -> Result<Arc<Core>> {
-        let core = Arc::new(Core { emit: Mutex::new(emit), home, store: Mutex::new(store::Store::open(data.join("hosts.xlsx"))?), data, logging: Default::default(), kube: Default::default(), panes: Default::default(), conns: Default::default(), tunnels: Default::default(), typed: Default::default(), parts: Default::default(), stops: Default::default(), opening: Default::default(), turns: Default::default(), asks: Default::default(), next: AtomicU64::new(1) }); logs::prune(&core); Ok(core)
+        term::forget_keys(&data);
+        let core = Arc::new(Core { emit: Mutex::new(emit), home, store: Mutex::new(store::Store::open(data.join("hosts.xlsx"))?), data, logging: Default::default(), awake: Default::default(), kube: Default::default(), panes: Default::default(), conns: Default::default(), tunnels: Default::default(), typed: Default::default(), parts: Default::default(), stops: Default::default(), opening: Default::default(), turns: Default::default(), asks: Default::default(), next: AtomicU64::new(1) }); logs::prune(&core); Ok(core)
     }
     pub fn set_emit(&self, e: Emit) { *lock(&self.emit) = e }
     pub(crate) fn send(&self, pane: u32, b: &[u8]) { let e = lock(&self.emit).clone(); e(pane, b) }
@@ -86,6 +95,8 @@ impl Core {
         // Typed into the search box: "quick:user@address:port". It is used like a saved server but never saved.
         if let Some(t) = id.strip_prefix("quick:") { return Ok(ssh::resolve(self, &ssh::typed_row(id, t))) }
         let r = lock(&self.store).rows("Hosts").into_iter().find(|r| r["id"] == id); r.map(|r| ssh::resolve(self, &r)).ok_or_else(|| anyhow!("That server is no longer in the list")) }
+    /// The app is closing: no kubeconfig stays on disk.
+    pub fn quitting(&self) { term::forget_keys(&self.data) }
     /// Number of open terminals, for the question before quitting.
     pub fn live(&self) -> usize { lock(&self.panes).len() }
 
@@ -106,12 +117,19 @@ impl Core {
             "import" => { let c = self.clone(); tokio::task::spawn_blocking(move || ssh::import(&c)).await? }
             "open" if a["files"] == true => term::files(self, id, s(&a, "host")).await,
             "open" => { let stop = Arc::new(tokio::sync::Notify::new()); lock(&self.opening).insert(id, stop.clone());
-                let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
+                let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run"), s(&a, "kube")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
                 lock(&self.opening).remove(&id); r }
             "kube" => kube::rows(self, &a).await,
             "kube_text" => kube::text(self, &a).await,
             "kube_close" => kube::close(self, s(&a, "cluster")).await,
+            "version" => Ok(json!(env!("CARGO_PKG_VERSION"))),
+            "update_check" => update::check().await,
+            "update_install" => update::install(self).await,
             "logs" => Ok(logs::list(self)),
+            "log_find" => logs::find(self, s(&a, "q")),
+            "link" => tunnels::link(self, s(&a, "host"), s(&a, "url")).await,
+            "unlink" => { tunnels::unlink(self, s(&a, "host")).await; Ok(V::Null) }
+            "awake" => { self.awake(a["on"].as_bool().unwrap_or(false)); Ok(V::Null) }
             "log_read" => logs::read(self, s(&a, "id")),
             "log_drop" => logs::drop_logs(self, s(&a, "id")),
             "clipboard" => extras::clipboard().await,

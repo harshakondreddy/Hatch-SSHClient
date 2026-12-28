@@ -1,4 +1,12 @@
-# Test status, version 0.4.1
+# Test status, version 0.4.2
+
+## December 27, 2026: 0.4.2
+
+- All test files pass in the Linux VM: layout 8, new 141, ui 68, fixes 14, cases 85, core 92, demo 33, review 24, six 25, and the every-control walk.
+- Volume run: 210 quick opens and closes, 100 MB of output, 300 MB and 3000-file transfers with cancel, 180 tunnel starts and stops, 48 MB of logs searched, 20000 pods, 45 tabs.
+- On the Mac with the lab server: connect, figures, Check for updates against GitHub, a pod shell from a pasted kubeconfig against a stand-in cluster, and its key file removed on close.
+- Not checked: a real Kubernetes or k3s cluster, kubelogin, Touch ID, sleep and wake.
+
 
 ## December 27, 2026: 0.4.1
 

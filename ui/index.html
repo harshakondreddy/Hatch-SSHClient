@@ -671,7 +671,7 @@ textarea.field,textarea.field.cmds{background:var(--well)!important}
 #ok,#ma,#mn{flex:none}.cl b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sp .choose .btn.main{background:var(--fillb);color:#fff}
 code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 #prev{white-space:pre;overflow:hidden;height:204px;line-height:1.35;padding:12px 14px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px}
-.os{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;color:#fff;font:700 9px/1 -apple-system,system-ui,sans-serif;flex:none}
+.os{display:inline-flex;align-items:center;justify-content:center;flex:none}
 #tabs .tab.join{background:var(--on)}
 #tb{user-select:none;-webkit-user-select:none}
 #page{inset:auto;right:12px;top:46px;width:min(720px,calc(100vw - 24px));height:min(660px,calc(100vh - 58px));grid-template-columns:160px minmax(0,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 18px 60px rgba(0,0,0,.55)}
@@ -745,6 +745,8 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 #page.min .wbtns{padding:0}
 #page.min nav h2{margin:0;font-size:13px;flex:1}
 #page.max{resize:none}
+#tabs>.tab.isprod,#tabs>.tab.isprod.on,:root[data-look] #tabs>.tab.isprod.on{box-shadow:inset 0 0 0 1.5px var(--bad)}#pop .mt.isprod,#tl .pr.isprod{box-shadow:inset 0 0 0 1.5px var(--bad)}
+#tabs .tab.done .dot{background:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 40%,transparent)}#tabs .tab.done .gi{color:var(--acc)!important;filter:drop-shadow(0 0 3px var(--acc))}
 </style><div id="menu" hidden></div><div id="pop" hidden></div><div id="shade"><div id="sheet" role="dialog" aria-modal="true"></div></div><div id="chip"></div><div id="size"></div><div id="toast" role="status"></div>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>

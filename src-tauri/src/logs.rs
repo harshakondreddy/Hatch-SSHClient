@@ -90,6 +90,20 @@ pub fn list(core: &Core) -> V {
         json!({"id":id,"name":first.trim_end(),"time":time,"size":size.saturating_sub(first.len() as u64),"open":open.contains(&id)})
     }).collect())
 }
+/// The lines that hold the words, newest session first, at most 200.
+pub fn find(core: &Core, q: &str) -> Result<V> {
+    let q = q.to_lowercase(); let mut hits = vec![]; let mut more = false;
+    if !q.trim().is_empty() {
+        'all: for l in list(core).as_array().into_iter().flatten() {
+            let id = l["id"].as_str().unwrap_or(""); let Ok(b) = fs::read(dir(core).join(format!("{id}.log"))) else { continue };
+            for line in String::from_utf8_lossy(&b).lines().skip(1).filter(|x| x.to_lowercase().contains(&q)) {
+                if hits.len() == 200 { more = true; break 'all }
+                hits.push(json!({"id":id,"name":l["name"],"time":l["time"],"line":line.chars().take(2000).collect::<String>()}));
+            }
+        }
+    }
+    Ok(json!({"hits":hits,"more":more}))
+}
 pub fn read(core: &Core, id: &str) -> Result<V> {
     use std::io::{Read, Seek, SeekFrom}; valid(id)?; let mut f = fs::File::open(dir(core).join(format!("{id}.log")))?; let len = f.metadata()?.len();
     let cut = len > SHOW; if cut { f.seek(SeekFrom::Start(len - SHOW))?; } let mut b = vec![]; f.read_to_end(&mut b)?; let t = String::from_utf8_lossy(&b);

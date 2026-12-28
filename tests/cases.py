@@ -46,7 +46,7 @@ BODY=r'''
     for vn,x in(('viasocks','socks5://127.0.0.1:2403'),('viahttp','http://127.0.0.1:2404')):
         srv(); g.click('#ns'); g.click('#sheet summary'); g.fill('#hn',vn); g.fill('#ha','scask@127.0.0.1:2391'); g.fill('#hx',x); g.click('#sheet #ok'); until(lambda:vn in g.inner_text('#sl')); host(vn); ok(f'L7 {vn}',see('scask@') and seen[-1][1]=='127.0.0.1',str(seen[-1:]))
     if os.environ.get('SLOW'):
-        opened('ask'); see('scask@'); kids=sh("pgrep -f 'sshd: scask'").stdout.split(); sh('kill -STOP '+' '.join(kids)); t0=time.time(); ok('L8 frozen server is noticed',see('connection was lost',100000),f'{time.time()-t0:.0f} s'); sh('kill -CONT '+' '.join(kids)); time.sleep(1); g.keyboard.press('Enter'); ok('L8 reconnects',see('scask@') and until(lambda:g.evaluate('()=>ui.active.live')))
+        opened('ask'); see('scask@'); kids=sh("pgrep -f 'sshd: scask'").stdout.split(); sh('kill -STOP '+' '.join(kids)); t0=time.time(); ok('L8 frozen server is noticed',see('connection was lost',200000),f'{time.time()-t0:.0f} s'); sh('kill -CONT '+' '.join(kids)); time.sleep(1); g.keyboard.press('Enter'); ok('L8 reconnects',see('scask@') and until(lambda:g.evaluate('()=>ui.active.live')))
     n0=g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length')
     for i in range(12): opened('ask'); until(lambda:g.evaluate('()=>ui.active.live'),12000)
     nl=g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length'); ok('L9 12 more terminals on one server',nl>=n0+12,f'{nl-n0} of 12 '+txt()[-200:]); cmd('clear; echo twelve-$((6+6))'); ok('L9 the last one works','twelve-12' in txt())
