@@ -1,5 +1,24 @@
 # Changes
 
+## 0.4.4
+
+- Large files (over about 200,000 characters) type and scroll normally in the editor. A key took up to 0.4 s at 2 MB; it now takes about 0.02 s. They are drawn by CodeMirror (MIT, built into the app, loaded only for such files).
+- A long pod list no longer leaves Hatch holding a few hundred MB: the cluster's answer is read one entry at a time.
+- In a split, the name pill fades when text reaches under it, and returns when pointed at.
+- A copy from one server to another keeps file permissions, so a private key stays private and a script stays runnable.
+- Run on many is no longer cut off when another terminal or run finishes, and a killed or interrupted command no longer counts as success.
+- Jump hosts: an edited one is used at once, and one opened after a server behind it now shows figures and lost connections.
+- Changing a server's file transfer or root setting takes effect while connected. A file session closed while connecting stays closed.
+- Startup commands run without waiting when you log in as root on a server set to become root.
+- Very long file names transfer. Changing only the capitals of a name on This Mac works. IPv6 addresses can be typed. SCP says plainly when a folder has the same name. Session logs keep accented letters.
+- A Settings checkbox could delete a server after a server form had been used. The Session logs page could stop a login from saving.
+- Return no longer skips the "Paste as root?" question or sends a second Return after a snippet.
+- A command picked in search shows its terminal. Deleted or hidden servers are no longer connected with a selection.
+- Saving a server with its own saved password keeps that password as its login.
+- Duplicate tab, Shift-click in SFTP and renamed SFTP sessions behave as expected.
+- A file that has stray old-Mac line endings opens read only, so saving cannot change them.
+- Small windows and long names: Kubernetes counts, long user names beside files and SFTP, the SSH key type, split tab names and typed addresses are no longer cut.
+
 ## 0.4.3
 
 - A narrow split pane no longer hides its prompt under the name pill

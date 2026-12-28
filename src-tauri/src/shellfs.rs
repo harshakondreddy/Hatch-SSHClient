@@ -65,9 +65,9 @@ impl Shell<'_> {
     /// The script that receives `len` bytes for `path`: into a part file first, then into place. An existing file
     /// keeps its owner and mode, and a link stays a link.
     fn receive(path: &str, len: u64, mode: Option<u32>) -> String {
-        let (p, part) = (quote(path), quote(&format!("{path}.{}.part", &nonce()[..6])));
+        let (p, part) = (quote(path), quote(&files::beside(path, &format!(".{}.part", &nonce()[..6]))));
         let new = mode.map(|m| format!("; chmod {m:o} {p}")).unwrap_or_default();
-        format!("p={p}; t={part}; cat > \"$t\" && [ $(wc -c < \"$t\") -eq {len} ] || {{ rm -f -- \"$t\"; exit 9; }}; if [ -e \"$p\" ]; then o=$t.old; cp -- \"$p\" \"$o\" || {{ rm -f -- \"$t\" \"$o\"; echo 'Not enough room to replace the file safely' >&2; exit 8; }}; cat \"$t\" > \"$p\"; r=$?; if [ $r -eq 0 ]; then rm -f -- \"$o\"; else cat \"$o\" > \"$p\" && rm -f -- \"$o\"; fi; rm -f -- \"$t\"; exit $r; else mv -f -- \"$t\" \"$p\"{new}; fi")
+        format!("p={p}; t={part}; [ -d \"$p\" ] && {{ echo 'A folder with that name is already there' >&2; exit 7; }}; cat > \"$t\" && [ $(wc -c < \"$t\") -eq {len} ] || {{ rm -f -- \"$t\"; exit 9; }}; if [ -e \"$p\" ]; then o=$t.old; cp -- \"$p\" \"$o\" || {{ rm -f -- \"$t\" \"$o\"; echo 'Not enough room to replace the file safely' >&2; exit 8; }}; cat \"$t\" > \"$p\"; r=$?; if [ $r -eq 0 ]; then rm -f -- \"$o\"; else cat \"$o\" > \"$p\" && rm -f -- \"$o\"; fi; rm -f -- \"$t\"; exit $r; else mv -f -- \"$t\" \"$p\"{new}; fi")
     }
     pub async fn write(&self, path: &str, data: &[u8], new_mode: Option<u32>) -> Result<()> { self.feed(&Self::receive(path, data.len() as u64, new_mode), data, |_| {}).await }
     pub async fn mkdir(&self, p: &str) -> Result<()> { self.run(&format!("mkdir -- {}", quote(p))).await.map(|_| ()) }
@@ -90,8 +90,8 @@ impl Shell<'_> {
             let mut at = to.join(&e.name); if !seen.insert(e.name.to_lowercase()) { at = files::free(to, &e.name) }
             if let Err(x) = Box::pin(self.take(files::join(&from, &e.name), &at)).await { if !(e.link || e.name.contains('\u{fffd}')) { return Err(x) } } } return Ok(()) }
         self.run(&format!("[ -f {} ] || {{ echo 'That is not a regular file' >&2; exit 1; }}", quote(&from))).await?;
-        let name = files::base(&from).to_string(); let part = to.with_file_name(format!("{}.{}.part", to.file_name().ok_or(anyhow!("no name"))?.to_string_lossy(), &nonce()[..6]));
-        let mut ch = self.start(&format!("cat -- {}", quote(&from))).await?; let mut w = fs::File::create(&part).await?; let (mut n, mut t, mut code, mut err) = (0u64, Instant::now(), None, vec![]);
+        let name = files::base(&from).to_string(); let part = to.with_file_name(files::beside(&to.file_name().ok_or(anyhow!("no name"))?.to_string_lossy(), &format!(".{}.part", &nonce()[..6])));
+        let mut ch = self.start(&format!("cat -- {}", quote(&from))).await?; let mut w = fs::File::create(&part).await?; files::keep_mode(&part, m.mode).await; let (mut n, mut t, mut code, mut err) = (0u64, Instant::now(), None, vec![]);
         let got: Result<()> = async {
             loop { files::check(self.core)?; let Ok(next) = tokio::time::timeout(std::time::Duration::from_millis(300), ch.wait()).await else { continue }; let Some(msg) = next else { break }; match msg { ChannelMsg::Data { data } => { w.write_all(&data).await?; n += data.len() as u64; files::progress(self.core, &name, false, n, m.size, &mut t, false) } ChannelMsg::ExtendedData { data, .. } => { if err.len() < 4096 { err.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status), _ => {} } }
             w.flush().await?; if code != Some(0) { return Err(why(code.unwrap_or(255), &String::from_utf8_lossy(&err))) } if n < m.size { bail!("The download was cut off") } fs::rename(&part, to).await?; Ok(())

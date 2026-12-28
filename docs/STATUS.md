@@ -1,12 +1,19 @@
 # Test status, version 0.4.2
 
+## 0.4.4 (December 28, 2026)
+
+- A second round of bug hunting found and fixed 41 bugs (see CHANGELOG.md). Linux: all suites, 496 checks, 0 failed. Core reproductions 15 of 15. Big-file editor checked in the Mac web engine, 42 of 42.
+- Big files (over about 200,000 characters) use CodeMirror, bundled as ui/vendor/cm.js.
+- Known: in a big file, Edit > Undo from the menu after a cut or paste is checked only in a test harness; Cmd+Z works.
+- Not checked: a real Kubernetes cluster, kubelogin, Touch ID, sleep and wake.
+
 ## 0.4.3 (December 28, 2026)
 
 - All suites pass in the test VM: 492 checks, 0 failed.
 - On the Mac: the update button took an installed 0.4.1-labelled build to 0.4.2 and reopened it. It then took 0.4.2 to the released 0.4.3, which connected and split. Eight lab terminals in one split tab took 300,000 lines each, then closed with no session left on the server.
 - Looks, after reading current guidance (Apple, Linear, VS Code): dimmed bar icons and a softer divider. Connected tabs were tried and left out.
 - Not checked: a real Kubernetes or k3s cluster, kubelogin, Touch ID, sleep and wake.
-- Known, not fixed: memory stays high after a list of 20,000 pods; typing in a 2 MB file is slow.
+- Fixed in 0.4.4: the memory a 20,000 pod list kept, and slow typing in a 2 MB file.
 
 ## December 27, 2026: 0.4.2
 

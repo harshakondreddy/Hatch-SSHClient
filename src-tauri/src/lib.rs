@@ -34,7 +34,7 @@ pub struct Core {
     pub(crate) tunnels: tokio::sync::Mutex<HashMap<String, tunnels::Running>>,
     pub(crate) turns: Mutex<HashMap<String, u64>>, // how often each tunnel was switched
     pub(crate) stops: Mutex<std::collections::HashSet<u64>>, // transfers asked to stop
-    opening: Mutex<std::collections::HashMap<u32, Arc<tokio::sync::Notify>>>, // terminals still connecting
+    opening: Mutex<std::collections::HashMap<u32, Arc<tokio::sync::Notify>>>, // terminals and file sessions still connecting
     pub(crate) parts: Mutex<Vec<(String, bool, String)>>, // half uploads a lost connection left behind: host, as root, path
     pub(crate) typed: Mutex<HashMap<String, String>>, // login passwords of this run, for a second connection
     asks: Mutex<HashMap<u64, oneshot::Sender<V>>>,
@@ -115,7 +115,9 @@ impl Core {
             "login" => ssh::keep_login(&a).await,
             "lock" => { secrets::lock(); lock(&self.typed).clear(); Ok(V::Null) }
             "import" => { let c = self.clone(); tokio::task::spawn_blocking(move || ssh::import(&c)).await? }
-            "open" if a["files"] == true => term::files(self, id, s(&a, "host")).await,
+            "open" if a["files"] == true => { let stop = Arc::new(tokio::sync::Notify::new()); lock(&self.opening).insert(id, stop.clone());
+                let r = tokio::select! { r = term::files(self, id, s(&a, "host")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
+                lock(&self.opening).remove(&id); r }
             "open" => { let stop = Arc::new(tokio::sync::Notify::new()); lock(&self.opening).insert(id, stop.clone());
                 let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run"), s(&a, "kube")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
                 lock(&self.opening).remove(&id); r }

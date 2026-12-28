@@ -5,6 +5,7 @@ use crate::{Core, lock, merge::Row, s, ssh::{self, Conn, quote}};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use russh::ChannelMsg;
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value as V, json};
 use std::{process::Stdio, sync::Arc, time::{Duration, SystemTime, UNIX_EPOCH}};
 
@@ -50,10 +51,12 @@ async fn local(core: &Core, source: &str, config: &str, a: &[String], text: &str
         cmd.arg(format!("--kubeconfig={}", file.display())).stdin(Stdio::null());
     }
     let mut child = cmd.spawn()?; if let Some(mut i) = child.stdin.take() { let t = text.to_string(); tokio::spawn(async move { let _ = i.write_all(t.as_bytes()).await; }); }
-    let o = child.wait_with_output().await?; let mut e = String::from_utf8_lossy(&o.stderr).into_owned(); if !o.status.success() { let e2 = e.trim().lines().last().unwrap_or(""); let more = unreachable(e2); if !more.is_empty() { e = format!("{e2}{more}") } } Ok((String::from_utf8_lossy(&o.stdout).into_owned(), e, o.status.code().unwrap_or(1) as u32, "this Mac".into()))
+    let o = child.wait_with_output().await?; let mut e = String::from_utf8_lossy(&o.stderr).into_owned(); if !o.status.success() { let e2 = e.trim().lines().last().unwrap_or(""); let more = unreachable(e2); if !more.is_empty() { e = format!("{e2}{more}") } } Ok((owned(o.stdout), e, o.status.code().unwrap_or(1) as u32, "this Mac".into()))
 }
 /// Only kubectl itself is timed: logging in may be waiting for you.
 async fn within<T>(f: impl Future<Output = Result<T>>) -> Result<T> { tokio::time::timeout(Duration::from_secs(60), f).await.map_err(|_| anyhow!("kubectl did not answer in a minute"))? }
+/// The output as text without a second copy of it: a large cluster answers with many megabytes.
+fn owned(b: Vec<u8>) -> String { String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()) }
 /// The connection a connected cluster keeps, so each look does not log in again.
 async fn connection(core: &Arc<Core>, id: &str, host: &str) -> Result<Arc<Conn>> {
     if let Some(c) = lock(&core.kube).get(id) && !c.h.is_closed() && c.host.id == host { return Ok(c.clone()) }
@@ -75,13 +78,44 @@ async fn server(core: &Arc<Core>, id: &str, host: &str, config: &str, a: &[Strin
     let mut ch = if c.host.root { c.as_root(core, &cmd).await? } else { let ch = c.h.channel_open_session().await?; ch.exec(true, cmd).await?; ch };
     let (mut o, mut e, mut code) = (vec![], vec![], 1);
     within(async { while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } => { if o.len() + data.len() > BIG { bail!("This cluster answers with more than Hatch can show. Choose one namespace") } o.extend_from_slice(&data) } ChannelMsg::ExtendedData { data, .. } => { if e.len() < 8192 { e.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok(()) }).await?;
-    Ok((String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned(), code, c.host.name.clone()))
+    Ok((owned(o), String::from_utf8_lossy(&e).into_owned(), code, c.host.name.clone()))
 }
 /// Lets the connection of a cluster go, when nothing else uses it.
 pub async fn close(core: &Arc<Core>, id: &str) -> Result<V> { *lock(&core.turns).entry(format!("kube:{id}")).or_default() += 1; let c = lock(&core.kube).remove(id); if let Some(c) = c { let h = c.host.id.clone(); drop(c); ssh::release(core, &h).await } Ok(V::Null) }
 
-async fn items(core: &Arc<Core>, c: &Row, args: &[&str], text: &str) -> Result<Vec<V>> {
-    let out = run(core, c, args, text).await?; let v: V = serde_json::from_str(&out).context("kubectl gave an answer Hatch cannot read")?; Ok(v["items"].as_array().cloned().unwrap_or_default())
+/// Each entry of a list becomes its table line as it is read and is then dropped, so the memory a
+/// large cluster needs is not the whole answer unpacked (20,000 pods were about 300 MB, kept).
+struct Lines<'a>(&'a str, i64);
+impl<'de> DeserializeSeed<'de> for Lines<'_> {
+    type Value = Vec<V>;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<V>, D::Error> { d.deserialize_any(self) }
+}
+impl<'de> Visitor<'de> for Lines<'_> {
+    type Value = Vec<V>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a list from kubectl") }
+    fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<Vec<V>, M::Error> {
+        let mut rows = vec![];
+        while let Some(k) = m.next_key::<String>()? { if k == "items" { rows = m.next_value_seed(Items(self.0, self.1))? } else { m.next_value::<IgnoredAny>()?; } }
+        Ok(rows)
+    }
+}
+struct Items<'a>(&'a str, i64);
+impl<'de> DeserializeSeed<'de> for Items<'_> {
+    type Value = Vec<V>;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<V>, D::Error> { d.deserialize_seq(self) }
+}
+impl<'de> Visitor<'de> for Items<'_> {
+    type Value = Vec<V>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("the entries of a list") }
+    fn visit_seq<S: SeqAccess<'de>>(self, mut q: S) -> Result<Vec<V>, S::Error> {
+        let mut rows = vec![]; while let Some(x) = q.next_element::<V>()? { rows.push(row(self.0, &x, self.1)) } Ok(rows)
+    }
+}
+fn table(json: &str, kind: &str, now: i64) -> serde_json::Result<Vec<V>> {
+    let mut d = serde_json::Deserializer::from_str(json); let rows = Lines(kind, now).deserialize(&mut d)?; d.end()?; Ok(rows)
+}
+async fn items(core: &Arc<Core>, c: &Row, kind: &str, now: i64, args: &[&str], text: &str) -> Result<Vec<V>> {
+    let out = run(core, c, args, text).await?; table(&out, kind, now).context("kubectl gave an answer Hatch cannot read")
 }
 pub async fn rows(core: &Arc<Core>, a: &V) -> Result<V> {
     let c = cluster(core, s(a, "cluster"))?; let (kind, text) = (s(a, "kind"), s(a, "config"));
@@ -91,8 +125,7 @@ pub async fn rows(core: &Arc<Core>, a: &V) -> Result<V> {
     if every { if ns.is_empty() { args.push("-A") } else { args.extend(["-n", ns]) } }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0);
     // Someone allowed into one namespace only may not ask for all of them: take the context's own then.
-    let list = match items(core, &c, &args, text).await { Err(e) if every && ns.is_empty() && e.to_string().contains("orbidden") => { args.retain(|x| *x != "-A"); items(core, &c, &args, text).await? } r => r? };
-    let mut rows: Vec<V> = list.iter().map(|x| row(kind, x, now)).collect();
+    let mut rows = match items(core, &c, kind, now, &args, text).await { Err(e) if every && ns.is_empty() && e.to_string().contains("orbidden") => { args.retain(|x| *x != "-A"); items(core, &c, kind, now, &args, text).await? } r => r? };
     if kind == "namespaces" { let pods = run(core, &c, &["get", "pods", "-A", "--no-headers", "-o", "custom-columns=NS:.metadata.namespace"], text).await.unwrap_or_default(); for r in &mut rows { let n = pods.lines().filter(|l| l.trim() == s(r, "name")).count(); r["pods"] = json!(n); } }
     Ok(json!(rows))
 }
@@ -200,6 +233,11 @@ pub async fn text(core: &Arc<Core>, a: &V) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn a_list_becomes_one_line_per_entry() {
+        let j = r#"{"apiVersion":"v1","items":[{"metadata":{"name":"a","namespace":"n"},"spec":{"containers":[{}]},"status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":2}]}}],"kind":"List","metadata":{}}"#;
+        let r = table(j, "pods", 0).unwrap(); assert_eq!(r.len(), 1); assert_eq!((r[0]["name"].as_str(), r[0]["status"].as_str(), r[0]["ready"].as_str(), r[0]["restarts"].as_u64()), (Some("a"), Some("Running"), Some("1/1"), Some(2)));
+        assert!(table(r#"{"items":[]}"#, "pods", 0).unwrap().is_empty() && table("{}", "pods", 0).unwrap().is_empty() && table("no", "pods", 0).is_err() && table("{\"items\":[", "pods", 0).is_err());
+    }
     #[test] fn reads_times_and_covers_secrets() {
         assert_eq!(seconds("1970-01-02T00:00:01Z"), Some(86401)); assert_eq!(seconds("2026-12-24T00:00:00Z"), Some(1798070400));
         let y = "apiVersion: v1\ndata:\n  password: c2VjcmV0\n  tls.key: |\n    AAAA\nkind: Secret\nmetadata:\n  annotations:\n    kubectl.kubernetes.io/last-applied-configuration: |\n      {\"data\":{\"password\":\"c2VjcmV0\"}}\n  name: x\n";

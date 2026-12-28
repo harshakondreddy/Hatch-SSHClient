@@ -81,14 +81,16 @@ impl client::Handler for Handler {
 fn plain(e: anyhow::Error, h: &Host) -> anyhow::Error { let t = format!("{e:#}"); let l = t.to_lowercase();
     if l.contains("refused") && l.contains("connection") { anyhow!("{} refused the connection on port {}", h.addr, h.port) } else if l.contains("lookup") || l.contains("nodename") || l.contains("name or service") || l.contains("no address") { anyhow!("Cannot find a server called {}", h.addr) } else if l.contains("no route") || l.contains("unreachable") { anyhow!("Cannot reach {}. Check your network or VPN", h.addr) } else if l.contains("no common") { anyhow!("{} only offers old encryption this app does not use. {t}", h.name) } else { e } }
 
-fn same(a: &Host, b: &Host) -> bool { a.addr == b.addr && a.port == b.port && a.user == b.user && a.key == b.key && a.jump == b.jump && a.proxy == b.proxy && a.login == b.login && a.pasted == b.pasted && a.forward == b.forward && (a.password.is_empty() || a.password == b.password) }
+fn same(a: &Host, b: &Host) -> bool { a.addr == b.addr && a.port == b.port && a.user == b.user && a.key == b.key && a.jump == b.jump && a.proxy == b.proxy && a.login == b.login && a.pasted == b.pasted && a.forward == b.forward && a.files == b.files && a.root == b.root && (a.password.is_empty() || a.password == b.password) }
 /// The shared connection to a server. Opens it when there is none.
 pub async fn get(core: &Arc<Core>, host: &Host) -> Result<Arc<Conn>> {
     let slot = core.conns.lock().await.entry(host.id.clone()).or_default().clone(); let mut slot = slot.lock().await;
     // The open one is used only while it still matches the settings: an edited server gets a new connection.
-    if let Some(c) = &*slot && !c.h.is_closed() && same(&c.host, host) { return Ok(c.clone()) }
+    if let Some(c) = &*slot && !c.h.is_closed() && same(&c.host, host) && route(core, c) { return Ok(c.clone()) }
     let c = Box::pin(connect(core, host, 0)).await?; *slot = Some(c.clone()); watch(core.clone(), Arc::downgrade(&c)); Ok(c)
 }
+/// Whether the jump hosts a connection goes through are still set up as they were.
+fn route(core: &Core, c: &Conn) -> bool { match &c._via { Some(v) => jump(core, c.host.jump.trim()).is_ok_and(|j| same(&v.host, &j)) && route(core, v), None => true } }
 /// A place for one terminal on a connection, held from before the terminal is asked for until it is in the list.
 pub struct Seat(Arc<Conn>);
 impl Drop for Seat { fn drop(&mut self) { self.0.coming.fetch_sub(1, Ordering::SeqCst); } }
@@ -96,12 +98,14 @@ impl Drop for Seat { fn drop(&mut self) { self.0.coming.fetch_sub(1, Ordering::S
 /// Terminals still on their way count too, or many opened at once would all take the same place.
 fn taken<'a>(core: &'a Core, c: &Arc<Conn>) -> (std::sync::MutexGuard<'a, std::collections::HashMap<u32, crate::term::Pane>>, usize) { let p = lock(&core.panes); let n = p.values().filter(|p| p.conn.as_ref().is_some_and(|k| Arc::ptr_eq(k, c))).count() + c.coming.load(Ordering::SeqCst); (p, n) }
 pub fn seat(core: &Core, c: &Arc<Conn>) -> Option<Seat> { let (_panes, n) = taken(core, c); (n < 7).then(|| { c.coming.fetch_add(1, Ordering::SeqCst); Seat(c.clone()) }) }
+/// Held while a command runs, so closing the last terminal does not cut it off.
+pub fn hold(c: &Arc<Conn>) -> Seat { c.coming.fetch_add(1, Ordering::SeqCst); Seat(c.clone()) }
 /// Closes the connection when no terminal, file session or tunnel uses it, then the jump hosts nobody goes through anymore.
 pub async fn release(core: &Core, id: &str) {
     let mut used: std::collections::HashSet<String> = { let p = lock(&core.panes); p.values().map(|p| p.host.clone()).collect() }; used.extend(core.tunnels.lock().await.values().map(|t| t.host.clone())); used.extend(lock(&core.kube).values().map(|c| c.host.id.clone()));
-    if !used.contains(id) { let slot = core.conns.lock().await.get(id).cloned(); if let Some(s) = slot && let Ok(mut s) = s.try_lock() && s.as_ref().is_some_and(|c| !carries(core, c)) && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; } }
+    if !used.contains(id) { let slot = core.conns.lock().await.get(id).cloned(); if let Some(s) = slot && let Ok(mut s) = s.try_lock() && s.as_ref().is_some_and(|c| !carries(core, c) && c.coming.load(Ordering::SeqCst) == 0) && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; } }
     for _ in 0..6 { let all: Vec<_> = core.conns.lock().await.iter().filter(|(i, _)| !used.contains(*i)).map(|(_, s)| s.clone()).collect(); let mut idle = 0;
-        for s in all { if let Ok(mut s) = s.try_lock() && let Some(c) = &*s { idle += 1; if !carries(core, c) && Arc::strong_count(c) == 1 && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; idle -= 1 } } }
+        for s in all { if let Ok(mut s) = s.try_lock() && let Some(c) = &*s { idle += 1; if !carries(core, c) && Arc::strong_count(c) == 1 && c.coming.load(Ordering::SeqCst) == 0 && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; idle -= 1 } } }
         if idle == 0 { return } tokio::time::sleep(Duration::from_millis(150)).await }
 }
 /// Does another open connection go through this one?
@@ -131,7 +135,8 @@ pub(crate) async fn dial(host: &Host) -> Result<TcpStream> {
 }
 /// A server written as text: user@address:port. The user and the port can be left out.
 pub fn typed_row(id: &str, t: &str) -> Row {
-    let (user, rest) = t.rsplit_once('@').map_or((String::new(), t), |(u, r)| (u.into(), r)); let (addr, port) = rest.rsplit_once(':').and_then(|(a, p)| Some((a, p.parse().ok()?))).unwrap_or((rest, 22u16));
+    let (user, rest) = t.rsplit_once('@').map_or((String::new(), t), |(u, r)| (u.into(), r)); // [fd00::1]:2222 carries a port; a bare IPv6 address has several colons and none.
+    let (addr, port) = if let Some(r) = rest.strip_prefix('[') { r.split_once(']').map_or((r, 22u16), |(a, p)| (a, p.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(22))) } else if rest.matches(':').count() > 1 { (rest, 22u16) } else { rest.rsplit_once(':').and_then(|(a, p)| Some((a, p.parse().ok()?))).unwrap_or((rest, 22u16)) };
     Row::from([("id".into(), id.into()), ("name".into(), t.into()), ("address".into(), addr.into()), ("port".into(), port.to_string()), ("user".into(), user)])
 }
 fn jump(core: &Core, t: &str) -> Result<Host> {
@@ -166,7 +171,7 @@ async fn patient<T>(addr: &str, asking: Arc<std::sync::atomic::AtomicBool>, f: i
 }
 /// The connection to the jump host of a server.
 pub(crate) async fn through(core: &Arc<Core>, host: &Host, depth: u8) -> Result<Arc<Conn>> {
-    let mut via = None; for (i, j) in host.jump.split(',').map(str::trim).filter(|x| !x.is_empty()).enumerate() { let mut j = jump(core, j)?; if i > 0 || j.id == host.id { bail!("Use one jump host here. For a chain, set a jump host on the jump host itself") } j.after.clear(); via = Some(if j.id.starts_with("jump-") { Box::pin(connect(core, &j, depth + 1)).await? } else { let s = core.conns.lock().await.entry(j.id.clone()).or_default().clone(); let mut s = s.lock().await; match &*s { Some(c) if !c.h.is_closed() => c.clone(), _ => { let c = Box::pin(connect(core, &j, depth + 1)).await?; *s = Some(c.clone()); c } } }) }
+    let mut via = None; for (i, j) in host.jump.split(',').map(str::trim).filter(|x| !x.is_empty()).enumerate() { let mut j = jump(core, j)?; if i > 0 || j.id == host.id { bail!("Use one jump host here. For a chain, set a jump host on the jump host itself") } j.after.clear(); via = Some(if j.id.starts_with("jump-") { Box::pin(connect(core, &j, depth + 1)).await? } else { let s = core.conns.lock().await.entry(j.id.clone()).or_default().clone(); let mut s = s.lock().await; match &*s { Some(c) if !c.h.is_closed() && same(&c.host, &j) => c.clone(), _ => { let c = Box::pin(connect(core, &j, depth + 1)).await?; *s = Some(c.clone()); watch(core.clone(), Arc::downgrade(&c)); c } } }) }
     via.context("The jump host is empty")
 }
 fn expand(core: &Core, p: &str) -> PathBuf { p.strip_prefix("~/").map(|r| core.home.join(r)).unwrap_or(p.into()) }
@@ -232,8 +237,13 @@ async fn question(core: &Core, h: &client::Handle<Handler>, host: &Host, v: serd
 
 /// Runs one command and returns its output and exit code.
 pub async fn exec(h: &client::Handle<Handler>, cmd: &str) -> Result<(String, u32)> {
-    let mut ch = h.channel_open_session().await?; ch.exec(true, cmd).await?; let (mut o, mut code) = (vec![], 0);
-    while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => { if o.len() < 256 << 10 { o.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, ChannelMsg::Failure => bail!("The server does not run commands"), _ => {} } }
+    let ch = h.channel_open_session().await?; ch.exec(true, cmd).await?; output(h, ch).await
+}
+/// Everything a command prints, and how it ended. A killed command is 255; a lost connection is an error.
+async fn output(h: &client::Handle<Handler>, mut ch: Channel<client::Msg>) -> Result<(String, u32)> {
+    let (mut o, mut code) = (vec![], None);
+    while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => { if o.len() < 256 << 10 { o.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status), ChannelMsg::ExitSignal { .. } => code = Some(255), ChannelMsg::Failure => bail!("The server does not run commands"), _ => {} } }
+    let code = match code { Some(c) => c, None if h.is_closed() => bail!("The connection was lost before the command finished"), None => 0 };
     Ok((String::from_utf8_lossy(&o).into_owned(), code))
 }
 /// The system a connected server runs, as the ID in /etc/os-release, or what uname says.
@@ -293,8 +303,8 @@ fn watch(core: Arc<Core>, c: Weak<Conn>) {
 pub async fn many(core: &Arc<Core>, a: &V) -> Result<V> {
     let (cmd, root, run) = (s(a, "cmd").to_string(), a["root"] == true, a["run"].clone());
     for id in a["hosts"].as_array().context("no servers")?.iter().filter_map(|x| x.as_str().map(String::from)) { let (core, cmd, run) = (core.clone(), cmd.clone(), run.clone());
-        tokio::spawn(async move { let up = async { let h = core.host(&id)?; get(&core, &h).await }.await; let work = async { let c = up?;
-                if !root { return exec(&c.h, &cmd).await } let mut ch = c.as_root(&core, &cmd).await?; let (mut o, mut code) = (vec![], 0); while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => { if o.len() < 256 << 10 { o.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok((String::from_utf8_lossy(&o).into_owned(), code)) };
+        tokio::spawn(async move { let up = async { let h = core.host(&id)?; get(&core, &h).await }.await; let work = async { let c = up?; let _held = hold(&c);
+                if !root { return exec(&c.h, &cmd).await } let ch = c.as_root(&core, &cmd).await?; output(&c.h, ch).await };
             let r: Result<(String, u32)> = tokio::time::timeout(Duration::from_secs(180), work).await.unwrap_or_else(|_| Err(anyhow!("No answer in 3 minutes")));
             core.event(match r { Ok((o, c)) => json!({"ev":"many","run":run,"host":id,"out":o.trim_end(),"code":c}), Err(e) => json!({"ev":"many","run":run,"host":id,"out":e.to_string(),"code":-1}) }); release(&core, &id).await }); }
     Ok(V::Null)

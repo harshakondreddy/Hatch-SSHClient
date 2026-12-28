@@ -16,6 +16,11 @@ fn days(core: &Core) -> u64 { core.setting("logDays").parse().ok().filter(|d| [2
 fn most(core: &Core) -> u64 { core.setting("logMb").parse().ok().filter(|m| *m > 0 && *m <= 50).unwrap_or(50) << 20 }
 fn valid(id: &str) -> Result<()> { if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { bail!("No such log") } Ok(()) }
 
+// The line is kept as bytes; the cursor moves by whole letters.
+fn tail(b: u8) -> bool { b & 0xC0 == 0x80 }
+fn back(line: &[u8], mut at: usize) -> usize { while at > 0 { at -= 1; if !line.get(at).is_some_and(|b| tail(*b)) { break } } at }
+fn ahead(line: &[u8], mut at: usize) -> usize { if at < line.len() { at += 1; while line.get(at).is_some_and(|b| tail(*b)) { at += 1 } } at }
+
 impl Log {
     /// None when recording is off or the file cannot be made: a session never fails because of its log.
     pub fn start(core: &Arc<Core>, name: &str) -> Option<Log> {
@@ -36,8 +41,8 @@ impl Log {
                     0x1b => self.esc = Esc::Start,
                     b'\n' => self.end_line(),
                     b'\r' => self.at = 0,
-                    8 => self.at = self.at.saturating_sub(1),
-                    c if c >= 32 && c != 127 || c == b'\t' => if !self.alt { if self.at < self.line.len() { self.line[self.at] = c } else { self.line.push(c) } self.at += 1; if self.line.len() > 16 << 10 { self.end_line() } }
+                    8 => self.at = back(&self.line, self.at),
+                    c if c >= 32 && c != 127 || c == b'\t' => if !self.alt { if self.at >= self.line.len() { self.line.push(c) } else if tail(c) { self.line.insert(self.at, c) } else { self.line[self.at] = c; while self.line.get(self.at + 1).is_some_and(|b| tail(*b)) { self.line.remove(self.at + 1); } } self.at += 1; if self.line.len() > 16 << 10 { self.end_line() } }
                     _ => {}
                 },
                 Esc::Start => self.esc = match c { b'[' => Esc::Csi(vec![]), b']' | b'P' | b'_' | b'^' => Esc::Osc, b'(' | b')' | b'#' => Esc::Skip, _ => Esc::No },
@@ -49,9 +54,9 @@ impl Log {
                     match c {
                         b'h' | b'l' if matches!(p.as_slice(), b"?1049" | b"?1047" | b"?47") => self.alt = c == b'h',
                         b'K' => if n == 0 { self.line.truncate(self.at) } else if n == 2 { self.line.clear() },
-                        b'C' => self.at = (self.at + n.max(1)).min(self.line.len()),
-                        b'D' => self.at = self.at.saturating_sub(n.max(1)),
-                        b'P' => { let e = (self.at + n.max(1)).min(self.line.len()); if self.at < e { self.line.drain(self.at..e); } }
+                        b'C' => for _ in 0..n.max(1).min(self.line.len()) { self.at = ahead(&self.line, self.at) },
+                        b'D' => for _ in 0..n.max(1).min(self.line.len()) { self.at = back(&self.line, self.at) },
+                        b'P' => { let mut e = self.at; for _ in 0..n.max(1).min(self.line.len()) { e = ahead(&self.line, e) } if self.at < e { self.line.drain(self.at..e); } }
                         b'@' => { if self.at <= self.line.len() { for _ in 0..n.clamp(1, 512) { self.line.insert(self.at, b' ') } } }
                         _ => {}
                     }

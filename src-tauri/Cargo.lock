@@ -4577,7 +4577,7 @@ dependencies = [
 
 [[package]]
 name = "sshclient"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4596,6 +4596,7 @@ dependencies = [
  "russh",
  "russh-sftp",
  "rust_xlsxwriter",
+ "serde",
  "serde_json",
  "sha1 0.11.0",
  "tauri",

@@ -29,9 +29,9 @@ BODY=r'''
 
     # search in the saved logs
     tab('web'); ent('echo needle-$((40+2))'); see('needle-42')
-    g.click('#left [data-t=gear]'); g.click('#pn [data-g=logs]'); g.fill('#lq','NEEDLE-42'); ok('search finds a line in the logs, in any capitals',until(lambda:'needle-42' in g.inner_text('#lf')),g.inner_text('#pg')[:200]); g.screenshot(path=str(shots/'six-search.png'))
-    g.locator('#lf [data-v]').first.click(); ok('and opens that log',until(lambda:g.is_visible('#kout') and 'needle-42' in g.inner_text('#kout'))); g.keyboard.press('Escape')
-    g.fill('#lq','nothing-like-this'); ok('and says when there is nothing',until(lambda:'Nothing found' in g.inner_text('#lf'))); g.fill('#lq',''); ok('an empty box lists the logs again',until(lambda:g.is_visible('#ll') and not g.is_visible('#lf'))); g.click('#pd')
+    g.click('#left [data-t=gear]'); g.click('#pn [data-g=logs]'); g.fill('#lq','NEEDLE-42'); ok('search finds a line in the logs, in any capitals',until(lambda:'needle-42' in g.inner_text('#loghits')),g.inner_text('#pg')[:200]); g.screenshot(path=str(shots/'six-search.png'))
+    g.locator('#loghits [data-v]').first.click(); ok('and opens that log',until(lambda:g.is_visible('#kout') and 'needle-42' in g.inner_text('#kout'))); g.keyboard.press('Escape')
+    g.fill('#lq','nothing-like-this'); ok('and says when there is nothing',until(lambda:'Nothing found' in g.inner_text('#loghits'))); g.fill('#lq',''); ok('an empty box lists the logs again',until(lambda:g.is_visible('#ll') and not g.is_visible('#loghits'))); g.click('#pd')
 
     # links: a web server that only listens on the server's own localhost
     tab('web'); ent('cd /tmp; mkdir -p six; echo through-the-tunnel > six/page; (cd six; nohup python3 -m http.server 2477 --bind 127.0.0.1 >/dev/null 2>&1 &)'); time.sleep(1.5)
