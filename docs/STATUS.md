@@ -1,11 +1,11 @@
 # Test status, version 0.4.2
 
-## Resume, own window, sleeping tabs (December 28, 2026, not released)
+## 0.4.6: resume, own window, sleeping tabs (December 28, 2026)
 
-- Linux test VM, on 0.4.5 plus these changes: 13 test files, 550 checks, 0 failed, including new ones `tests/u6.py` (sleeping tabs, 15), `u7.py` (resume, 21) and `u8.py` (own window, 18). Mac release build compiles
-- Real Mac, separate test copy with its own data, on the 0.4.3 version of these changes: moving a local terminal out, typing, window size, Bring it back, the red button, `exit` and Close Terminal
-- Not checked on the Mac: the new window with a server behind a jump host, right-click on the tab, resume and sleeping tabs
-- Sleeping tabs, 10 tabs of 5,000 lines: stored cells fell from 2.0 million to 250,000. Actual Mac memory not measured
+- Linux test VM: all suites, 0 failed (core 97, resume 21, own window 23, sleeping tabs 16). Mac release build compiles, 7 unit tests pass.
+- To check on the Mac: a terminal in its own window, Resume after a cut transfer, a tab left 5 minutes.
+- Not confirmed: the Kubernetes "Reading..." hang through the jump box. kubectl now runs in the login shell; not tried on a real cluster.
+- Partly done: Settings is a movable panel, not a separate Mac window. The SFTP and Add server screens were not redesigned after the reference photos.
 
 ## 0.4.4 (December 28, 2026)
 

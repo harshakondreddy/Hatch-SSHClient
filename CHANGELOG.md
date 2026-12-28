@@ -1,6 +1,6 @@
 # Changes
 
-## Not released
+## 0.4.6
 
 - With many tabs, a terminal dragged out of a split onto the right of the top bar becomes its own tab. It could go into a tab that was scrolled out of sight.
 - The pull-out server list is wider and no longer cuts a name shorter when you point at it.

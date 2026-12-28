@@ -101,7 +101,8 @@ Versions before 0.4.2 have no Updates page: install 0.4.2 by hand once.
 ### Terminals
 ![Three terminals split in one tab](docs/screenshots/splits.png)
 
-- Tabs, numbered per server, with a list of all tabs when there are many
+- Tabs, numbered per server, with a list of all tabs when there are many; close one from that list
+- A terminal can move to a window of its own, and tabs you have not looked at sleep to save memory
 - Split right and down, drag a tab into a split, drag panes and bars, enlarge one pane, or move it to its own tab
 - Settings floats over your terminals, with close, minimize and maximize buttons
 - **Type in all terminals** at once. Servers in a group containing `prod` are left out until you include them
@@ -118,7 +119,7 @@ Versions before 0.4.2 have no Updates page: install 0.4.2 by hand once.
 - New file or folder, rename, duplicate, delete, permissions, copy path
 - Downloads go to your Downloads folder
 - Each transfer shows size done and speed, and can be cancelled
-- A cut upload does not replace the real file, and the half file is removed later
+- A cut upload or download does not replace the real file, and Resume carries on from where it stopped
 - Files over SCP for servers without SFTP
 
 ### File editor
