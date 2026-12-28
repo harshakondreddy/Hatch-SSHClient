@@ -1,5 +1,16 @@
 # Changes
 
+## 0.4.3
+
+- A narrow split pane no longer hides its prompt under the name pill
+- A calmer top bar: icons stay dim until you point at them
+- A finished command marks its tab orange, apart from the blue dot for new output
+- Long server, cluster, file and tunnel names stay inside their lists, chips and sheets
+- The Kubernetes kind list and split tab names stay usable in a small window
+- Tab stays inside an open sheet
+- Switching a tunnel off and on quickly no longer says the port is in use
+- Update notes read as plain text
+
 ## 0.4.2
 
 - Safety: after a reconnect, Hatch types `cd` only for a plain folder name, and never when a startup command runs

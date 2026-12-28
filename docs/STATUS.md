@@ -1,5 +1,13 @@
 # Test status, version 0.4.2
 
+## 0.4.3 (December 28, 2026)
+
+- All suites pass in the test VM: 492 checks, 0 failed.
+- On the Mac: the update button took an installed 0.4.1-labelled build to 0.4.2 and reopened it. Eight lab terminals in one split tab took 300,000 lines each, then closed with no session left on the server.
+- Looks, after reading current guidance (Apple, Linear, VS Code): dimmed bar icons and a softer divider. Connected tabs were tried and left out.
+- Not checked: a real Kubernetes or k3s cluster, kubelogin, Touch ID, sleep and wake.
+- Known, not fixed: memory stays high after a list of 20,000 pods; typing in a 2 MB file is slow.
+
 ## December 27, 2026: 0.4.2
 
 - All test files pass in the Linux VM: layout 8, new 141, ui 68, fixes 14, cases 85, core 92, demo 33, review 24, six 25, and the every-control walk.

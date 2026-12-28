@@ -48,7 +48,7 @@ export function kubeScreen(page, top) {
 }
 
 // The clusters you are connected to, to switch between them.
-const bar = () => open.size ? `<div class="kbar"><button class="chip ${view ? '' : 'on'}" data-v="">${A.I('list', 12)}Clusters</button>${[...open.keys()].map(id => `<span class="chip ${view === id ? 'on' : ''}"><button data-v="${A.esc(id)}"><i class="dot"></i>${A.esc(byId(id).name)}</button><button data-off="${A.esc(id)}" aria-label="Disconnect ${A.esc(byId(id).name)}" title="Disconnect">${A.I('x', 11)}</button></span>`).join('')}</div>` : '';
+const bar = () => open.size ? `<div class="kbar"><button class="chip ${view ? '' : 'on'}" data-v="">${A.I('list', 12)}Clusters</button>${[...open.keys()].map(id => `<span class="chip ${view === id ? 'on' : ''}"><button data-v="${A.esc(id)}"><i class="dot"></i><span>${A.esc(byId(id).name)}</span></button><button data-off="${A.esc(id)}" aria-label="Disconnect ${A.esc(byId(id).name)}" title="Disconnect">${A.I('x', 11)}</button></span>`).join('')}</div>` : '';
 const barClick = (e, draw) => {
   const off = e.target.closest('[data-off]')?.dataset.off, v = e.target.closest('.kbar [data-v]')?.dataset.v;
   if (off) { drop(off); if (view === off) view = null; draw(); return true }
