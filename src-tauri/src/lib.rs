@@ -73,7 +73,7 @@ impl Core {
         let core = Arc::new(Core { emit: Mutex::new(emit), home, store: Mutex::new(store::Store::open(data.join("hosts.xlsx"))?), data, logging: Default::default(), awake: Default::default(), kube: Default::default(), panes: Default::default(), conns: Default::default(), tunnels: Default::default(), typed: Default::default(), parts: Default::default(), halves: Default::default(), views: Default::default(), stops: Default::default(), opening: Default::default(), turns: Default::default(), asks: Default::default(), next: AtomicU64::new(1) }); logs::prune(&core); Ok(core)
     }
     pub fn set_emit(&self, e: Emit) { *lock(&self.emit) = e }
-    pub(crate) fn send(&self, pane: u32, b: &[u8]) { let e = lock(&self.emit).clone(); e(pane, b); if pane != 0 { self.mirror(pane, b) } }
+    pub(crate) fn send(&self, pane: u32, b: &[u8]) { let e = lock(&self.emit).clone(); if pane == 0 { e(pane, b) } else { self.show(pane, b, &e) } }
     pub(crate) fn event(&self, v: V) { self.send(0, v.to_string().as_bytes()) }
     /// Shows a question in the window and waits. None means Cancel.
     pub(crate) async fn ask(&self, v: V) -> Option<V> { self.ask_while(v, || false).await.unwrap_or(None) }
@@ -107,6 +107,8 @@ impl Core {
 
     /// Typing must stay in order, so these three never wait.
     pub fn fast(&self, cmd: &str, a: &V) {
+        // Typed in a terminal's own window. The main window handles it, as if it were typed there.
+        if cmd == "pop_input" { return self.event(json!({"ev":"popinput","id":a["id"],"d":a["d"]})) }
         let id = a["id"].as_u64().unwrap_or(0) as u32; let p = lock(&self.panes); let Some(p) = p.get(&id) else { return };
         match cmd { "input" => p.input(s(a, "d").as_bytes().to_vec()), "size" => p.size(a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16), "ack" => p.ack(a["n"].as_u64().unwrap_or(0) as usize), _ => {} }
     }
@@ -148,7 +150,9 @@ impl Core {
             "many" => ssh::many(self, &a).await,
             "os" => ssh::os(self, s(&a, "host")).await,
             "discard" => { let v: Vec<&str> = a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()).collect(); files::discard(self, s(&a, "host"), &v); Ok(V::Null) }
-            "pop" => { self.pop(id, a["seed"].clone())?; Ok(V::Null) }
+            "pop" => { self.pop(id)?; Ok(V::Null) }
+            "pop_seed" => { self.pop_seed(id, a["seed"].clone()); Ok(V::Null) }
+            "pop_look" => { self.pop_look(id, a["look"].clone()); Ok(V::Null) }
             "pop_leave" => { self.leave(id); Ok(V::Null) }
             "pop_size" => { self.fast("size", &a); self.event(json!({"ev":"popsize","id":id,"cols":a["cols"],"rows":a["rows"]})); Ok(V::Null) }
             "stop" => { lock(&self.stops).insert(a["job"].as_u64().unwrap_or(0)); Ok(V::Null) }

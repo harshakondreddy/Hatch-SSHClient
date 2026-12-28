@@ -18,7 +18,7 @@ type App<'a> = State<'a, Arc<Core>>;
 /// A terminal in a window of its own. The page asks for the terminal once it has loaded.
 #[tauri::command] fn pop(h: AppHandle, id: u32, title: String) -> Result<(), String> {
     let label = format!("t{id}"); if let Some(w) = h.get_webview_window(&label) { let _ = w.set_focus(); return Ok(()) }
-    tauri::WebviewWindowBuilder::new(&h, label, tauri::WebviewUrl::App(format!("pop.html?id={id}").into())).title(title).inner_size(900.0, 560.0).min_inner_size(360.0, 200.0).build().map(|_| ()).map_err(|e| e.to_string()) }
+    tauri::WebviewWindowBuilder::new(&h, label, tauri::WebviewUrl::App(format!("pop.html?id={id}").into())).title(title).inner_size(900.0, 560.0).min_inner_size(360.0, 200.0).background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled).build().map(|_| ()).map_err(|e| e.to_string()) }
 #[tauri::command] fn pop_join(id: u32, out: Channel<InvokeResponseBody>, app: App) -> Result<V, String> { app.join(id, Arc::new(move |id, b| { let mut v = Vec::with_capacity(b.len() + 4); v.extend_from_slice(&id.to_le_bytes()); v.extend_from_slice(b); let _ = out.send(InvokeResponseBody::Raw(v)); })).map_err(|e| format!("{e:#}")) }
 #[tauri::command] fn pop_close(w: tauri::WebviewWindow) { if w.label() != "main" { let _ = w.destroy(); } }
 #[tauri::command] fn quit(h: AppHandle) { h.exit(0) }

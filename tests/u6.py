@@ -7,7 +7,7 @@ run(r'''
         ent("printf 'RED \\033[31;1mone\\033[0m \\033[48;5;27mtwo\\033[0m \\033[38;2;10;200;30mrgb\\033[0m\\n'; seq 1 3000; printf '%0.sW' $(seq 1 700); echo; echo ünïcode 漢字 ✓"); until(lambda:g.evaluate('()=>ui.active.ready===true'),20000); time.sleep(1)
     def sleeping():
         g.evaluate("()=>localStorage.napMs=3000"); g.reload(); g.wait_for_function('window.ui'); time.sleep(.6); fill(); before=g.evaluate(SCREEN)
-        conn('b'); ok('the hidden tab goes to sleep',until(lambda:g.evaluate(SCREEN)['nap'],20000)); s=g.evaluate(SCREEN); ok('its history is let go',s['n']<200,str(s['n']))
+        conn('b'); ok('the hidden tab goes to sleep',until(lambda:g.evaluate(SCREEN)['nap'],20000)); s=g.evaluate(SCREEN); ok('its history is let go',s['n']<200,str(s['n'])); ok('a paste into it would still be bracketed',s['bp']==before['bp'] and s['bp'],str((s['bp'],before['bp'])))
         ok('the shown tab stays awake',g.evaluate('()=>!ui.active.nap'))
         g.click('#tabs>.tab >> nth=0'); time.sleep(1.2); a=g.evaluate(SCREEN); look_at('woken')
         ok('waking brings back every line',a['text']==before['text'],next((repr((i,before['text'][i-30:i+20],a['text'][i-30:i+20])) for i in range(min(len(a['text']),len(before['text']))) if a['text'][i]!=before['text'][i]),'tail '+repr((before['text'][-60:],a['text'][-60:]))))
