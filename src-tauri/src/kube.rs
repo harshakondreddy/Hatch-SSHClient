@@ -76,8 +76,10 @@ async fn server(core: &Arc<Core>, id: &str, host: &str, config: &str, a: &[Strin
     for x in a { line.push(' '); line += &quote(x); }
     if !config.is_empty() { line += &format!(" --kubeconfig={}", match config.strip_prefix("~/") { Some(r) => format!("\"$HOME\"/{}", quote(r)), None => quote(config) }); }
     let cmd = format!("sh -c {}", quote(&line));
+    // A connection that died in sleep or with the VPN is not noticed for two minutes: ask for a channel with a limit.
+    let ch = match tokio::time::timeout(Duration::from_secs(10), c.h.channel_open_session()).await { Ok(Ok(ch)) => ch, _ => { lock(&core.kube).remove(id); let n = c.host.name.clone(); drop(c); ssh::release(core, host).await; bail!("{n} does not answer. Check the network or VPN, then press Refresh") } };
     // A server set to become root has its kubectl set up for root.
-    let mut ch = if c.host.root { c.as_root(core, &cmd).await? } else { let ch = c.h.channel_open_session().await?; ch.exec(true, cmd).await?; ch };
+    let mut ch = if c.host.root { drop(ch); c.as_root(core, &cmd).await? } else { ch.exec(true, cmd).await?; ch };
     let (mut o, mut e, mut code) = (vec![], vec![], 1);
     within(async { while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } => { if o.len() + data.len() > BIG { bail!("This cluster answers with more than Hatch can show. Choose one namespace") } o.extend_from_slice(&data) } ChannelMsg::ExtendedData { data, .. } => { if e.len() < 8192 { e.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok(()) }).await?;
     Ok((owned(o), String::from_utf8_lossy(&e).into_owned(), code, c.host.name.clone()))

@@ -106,6 +106,8 @@ function session(page, top, draw) {
     const want = s.kind; error = ''; data = []; loading = true; table.innerHTML = '<p style="padding:0 12px">Reading…</p>'; foot.innerHTML = ''; drawSide();
     // The counts come after the list: asking for both at once logged in twice and asked for the password twice.
     const ask = kind => A.api('kube', {cluster: mine, kind, ns: s.ns, config: text(mine)}), stale = () => !here() || seq !== latest;
+    // Say where it is reading from and for how long, so a slow cluster does not look frozen.
+    drawSpaces(); const t0 = Date.now(), at = c.source === 'file' || c.source === 'paste' ? 'the cluster' : host(c)?.name ?? 'the server', tick = setInterval(() => { if (!loading || stale()) return clearInterval(tick); const n = Math.round((Date.now() - t0) / 1000); if (n > 2 && table.firstElementChild) table.firstElementChild.textContent = `Reading from ${at}… ${n} s${n > 15 ? '. Still waiting: a large cluster or a slow network can take a minute.' : ''}` }, 1000);
     let failed = null; try { const d = await ask(want); if (stale() || want !== s.kind) return; data = d } catch (e) { if (stale()) return; failed = e; error = String(e); data = [] }
     loading = false; drawSide(); drawTable();
     if (failed && !/more than Hatch can show/.test(error)) return drawSpaces();

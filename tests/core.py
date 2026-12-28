@@ -136,6 +136,9 @@ esac
         K.write_text(f'#!/bin/sh\necho "The connection to the server {addr} was refused - did you specify the right host or port?" >&2; exit 1\n'); os.chmod(K,0o755)
         e=api('kube',{'cluster':'c2','kind':'pods'}).get('err',''); ok(f'no answer from {addr} says what to do',want in e,e)
     K.write_text(stub); os.chmod(K,0o755)
+    # A connection that went dead without closing, as after sleep or a VPN drop
+    api('kube',{'cluster':'c1','kind':'pods'}); sh("pkill -STOP -f 'sshd.*scfre[e]'"); t=time.time(); e=api('kube',{'cluster':'c1','kind':'pods'}).get('err',''); took=time.time()-t; sh("pkill -CONT -f 'sshd.*scfre[e]'")
+    ok('a server that stopped answering says so in seconds','does not answer' in e and took<20,f'{took:.0f}s {e}'); ok('and the next look connects again',api('kube',{'cluster':'c1','kind':'pods'}).get('ok'))
     for c in ('c1','c2','c3'): api('kube_close',{'cluster':c})
     ok('disconnecting lets the server connection go',until(lambda:sh("pgrep -f 'sshd.*scfre[e]'").stdout=='',6000),sh("pgrep -af 'sshd.*scfre[e]'").stdout[:200])
     K.unlink(); e1=api('kube',{'cluster':'c1','kind':'pods'}).get('err',''); e2=api('kube',{'cluster':'c2','kind':'pods'}).get('err',''); ok('without kubectl it says so plainly','kubectl is not installed on plain' in e1 and 'kubectl is not installed on this Mac' in e2,e1+' | '+e2); api('kube_close',{'cluster':'c1'})
