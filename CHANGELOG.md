@@ -2,6 +2,7 @@
 
 ## Not released
 
+- With many tabs, a terminal dragged out of a split onto the right of the top bar becomes its own tab. It could go into a tab that was scrolled out of sight.
 - The pull-out server list is wider and no longer cuts a name shorter when you point at it.
 - The list behind "N tabs" can close a terminal: × on each line, or right-click for the tab menu.
 - With several servers selected, the Connect bar sits beside This Mac instead of at the bottom.
