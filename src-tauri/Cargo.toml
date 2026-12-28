@@ -1,6 +1,6 @@
 [package]
 name = "sshclient"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2024"
 description = "A compact SSH client for the Mac"
 publish = false

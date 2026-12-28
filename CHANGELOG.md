@@ -1,5 +1,13 @@
 # Changes
 
+## 0.4.5
+
+- A terminal picked from a split tab's pane list is the one you see, so snippets and Cmd+W never reach a hidden one.
+- Run on many keeps its results when a password question is cancelled.
+- Terminals keep the right size after a quick drag and drop and when the file panel hides.
+- A password question that was waiting is no longer cancelled by what you pick in search. A tab dropped on the Servers screen no longer merges into a split. Quit does not discard a half-filled server form.
+- Typing stays in the terminal after clicking a pane's edge, the figures, the file panel's buttons or closing a menu.
+
 ## 0.4.4
 
 - Large files (over about 200,000 characters) type and scroll normally in the editor. A key took up to 0.4 s at 2 MB; it now takes about 0.02 s. They are drawn by CodeMirror (MIT, built into the app, loaded only for such files).
