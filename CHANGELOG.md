@@ -2,6 +2,7 @@
 
 ## Not released
 
+- The list behind "N tabs" can close a terminal: × on each line, or right-click for the tab menu.
 - With several servers selected, the Connect bar sits beside This Mac instead of at the bottom.
 - A file upload or download that is cut off keeps what arrived, and Resume carries on from there. Not for servers that only have SCP, or for copies from one server to another: those start again
 - A terminal can move to a window of its own: right-click its tab, or Window in the menu bar. Closing that window brings it back
