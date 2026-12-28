@@ -75,7 +75,7 @@ async fn server(core: &Arc<Core>, id: &str, host: &str, config: &str, a: &[Strin
     let mut tail = String::new(); for x in a { tail.push(' '); tail += &quote(x); }
     if !config.is_empty() { tail += &format!(" --kubeconfig={}", match config.strip_prefix("~/") { Some(r) => format!("\"$HOME\"/{}", quote(r)), None => quote(config) }); }
     // An alias or a function of yours is left to run as it is: "timeout" would go past it to the program.
-    let line = format!("printf '\\n{MARK}\\n'; printf '\\n{MARK}\\n' >&2; export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; if [ -z \"$KUBECONFIG\" ] && [ ! -r \"$HOME/.kube/config\" ]; then for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do if [ -r \"$f\" ]; then export KUBECONFIG=\"$f\"; break; fi; done; fi; k=kubectl; w=$(command -v kubectl 2>/dev/null); if [ -z \"$w\" ]; then command -v k3s >/dev/null 2>&1 || exit 127; k='k3s kubectl'; w=$(command -v k3s); fi; [ -x \"$w\" ] && command -v timeout >/dev/null 2>&1 && k=\"timeout 60 $k\"; t={}; eval \"$k $t\"", quote(&tail));
+    let line = format!("printf '\\n{MARK}\\n'; printf '\\n{MARK}\\n' >&2; export PATH=\"$PATH:/usr/local/bin:/snap/bin\"; if [ -z \"$KUBECONFIG\" ] && [ ! -r \"$HOME/.kube/config\" ]; then for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do if [ -r \"$f\" ]; then export KUBECONFIG=\"$f\"; break; fi; done; fi; k=kubectl; w=$(command -v kubectl 2>/dev/null); if [ -z \"$w\" ]; then command -v k3s >/dev/null 2>&1 || exit 127; k='k3s kubectl'; w=$(command -v k3s); fi; [ -x \"$w\" ] && command -v timeout >/dev/null 2>&1 && k=\"timeout 60 $k\"; t={}; eval \"$k $t\"; r=$?; printf '\\n{END}%s\\n' $r; printf '\\n{END}%s\\n' $r >&2; exit $r", quote(&tail));
     // Your shell's startup files set what a terminal there has (KUBECONFIG, a proxy, an alias), so kubectl runs inside
     // that shell. Should it not get as far as the mark, a plain shell is used.
     let (mut o, mut e, mut code) = (vec![], vec![], 1);
@@ -86,14 +86,29 @@ async fn server(core: &Arc<Core>, id: &str, host: &str, config: &str, a: &[Strin
         // A server set to become root has its kubectl set up for root.
         let mut ch = if c.host.root { drop(ch); c.as_root(core, &cmd).await? } else { ch.exec(true, cmd).await?; ch };
         (o, e, code) = (vec![], vec![], 1);
-        within(async { while let Some(m) = ch.wait().await { match m { ChannelMsg::Data { data } => { if o.len() + data.len() > BIG { bail!("This cluster answers with more than Hatch can show. Choose one namespace") } o.extend_from_slice(&data) } ChannelMsg::ExtendedData { data, .. } => { if e.len() < 16384 { e.extend_from_slice(&data) } } ChannelMsg::ExitStatus { exit_status } => code = exit_status, _ => {} } } Ok(()) }).await?;
+        // Startup files that wait for something get 20 seconds to reach the mark. A program they leave running keeps
+        // the channel open, so the closing mark ends the wait.
+        let start = tokio::time::Instant::now() + Duration::from_secs(20);
+        within(async { loop {
+            let m = if own && after(&o).is_none() { tokio::time::timeout_at(start, ch.wait()).await.unwrap_or(None) } else { ch.wait().await };
+            match m { None => break, Some(ChannelMsg::Data { data }) => { if o.len() + data.len() > BIG { bail!("This cluster answers with more than Hatch can show. Choose one namespace") } o.extend_from_slice(&data) } Some(ChannelMsg::ExtendedData { data, .. }) => { if e.len() < 16384 { e.extend_from_slice(&data) } } Some(ChannelMsg::ExitStatus { exit_status }) => code = exit_status, _ => {} }
+            if closing(&o).is_some() && (closing(&e).is_some() || e.len() >= 16384) { break }
+        } Ok(()) }).await?;
         if after(&o).is_some() { break }
     }
-    let out = match after(&o) { Some(at) => { o.drain(..at); o } None => o };
+    if let Some((at, ended)) = closing(&o) { o.truncate(at); code = ended }
+    if let Some((at, _)) = closing(&e) { e.truncate(at) }
     let err = &e[after(&e).unwrap_or(0)..];
+    let out = match after(&o) { Some(at) => { o.drain(..at); o } None => o };
     Ok((owned(out), String::from_utf8_lossy(err).into_owned(), code, c.host.name.clone()))
 }
 const MARK: &str = "--hatch-kubectl--";
+const END: &str = "--hatch-done--";
+/// Where kubectl's output ends, and its exit code. Only the last few lines are looked at.
+fn closing(b: &[u8]) -> Option<(usize, u32)> {
+    let m = format!("\n{END}"); let from = b.len().saturating_sub(4096); let at = from + b[from..].windows(m.len()).position(|w| w == m.as_bytes())?;
+    let rest = &b[at + m.len()..]; let n = rest.iter().position(|c| *c == b'\n')?; Some((at, std::str::from_utf8(&rest[..n]).ok()?.parse().ok()?))
+}
 /// Where kubectl's own output starts: after what the shell's startup files printed.
 fn after(b: &[u8]) -> Option<usize> { let m = format!("\n{MARK}\n"); b.windows(m.len()).position(|w| w == m.as_bytes()).map(|i| i + m.len()) }
 /// Lets the connection of a cluster go, when nothing else uses it.

@@ -138,10 +138,11 @@ esac
     K.write_text(stub); os.chmod(K,0o755)
     # What the shell's startup files set is there for kubectl, as in a terminal, and what they print is left out
     rc=pathlib.Path('/home/scfree/.bashrc'); had_rc=rc.read_text() if rc.exists() else None
-    rc.write_text((had_rc or '')+"\necho noise-from-bashrc\ncase $- in *i*) export SC_RC=from-rc; alias kubectl='kubectl --sc-alias';; esac\n")
+    rc.write_text((had_rc or '')+"\necho noise-from-bashrc\nread -p 'Name? ' who\nsleep 25 &\ntrap 'echo bye-from-bashrc' EXIT\nexport KUBECONFIG=/from/bashrc\ncase $- in *i*) export SC_RC=from-rc; alias kubectl='kubectl --sc-alias';; esac\n")
     K.write_text(stub.replace('#!/bin/sh\n','#!/bin/sh\necho "RC=$SC_RC $*" >> /tmp/sc-kube.log\n[ "$1" = --sc-alias ] && shift\n',1)); os.chmod(K,0o755); log.write_text('')
-    api('kube_close',{'cluster':'c1'}); r=api('kube',{'cluster':'c1','kind':'pods'}); seen=log.read_text()
+    api('save',{'sheet':'Clusters','rows':[dict(cl[0],config='/set/in/hatch')]+cl[1:]}); api('kube_close',{'cluster':'c1'}); t=time.time(); r=api('kube',{'cluster':'c1','kind':'pods'}); took=time.time()-t; seen=log.read_text()
     ok('kubectl gets what the shell sets up',r.get('ok',[{}])[0].get('status')=='CrashLoopBackOff' and 'RC=from-rc' in seen and '--sc-alias' in seen,str(r)[:200]+seen[:300])
+    ok('startup files that ask, trap or leave a program running do not spoil or stall it',r.get('ok') and took<15,f'{took:.0f}s {str(r)[:200]}'); ok('a kubeconfig set in Hatch still wins over the shell','--kubeconfig=/set/in/hatch' in seen,seen[:300]); api('save',{'sheet':'Clusters','rows':cl})
     rc.write_text(had_rc) if had_rc is not None else rc.unlink(); K.write_text(stub); os.chmod(K,0o755)
     # A connection that went dead without closing, as after sleep or a VPN drop
     api('kube',{'cluster':'c1','kind':'pods'}); sh("pkill -STOP -f 'sshd.*scfre[e]'"); t=time.time(); e=api('kube',{'cluster':'c1','kind':'pods'}).get('err',''); took=time.time()-t; sh("pkill -CONT -f 'sshd.*scfre[e]'")
