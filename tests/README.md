@@ -1,0 +1,67 @@
+# Tests
+
+The tests drive the real interface (`ui/`) in a headless browser, on the real Rust core, against real SSH servers. The core runs as `devserver` (`src-tauri/src/dev.rs`), a test-only build that serves the same commands the app uses.
+
+## Run them
+
+On a Mac (needs [Lima](https://lima-vm.io): `brew install lima`):
+
+    bash tests/vm.sh                  # layout new ui fixes cases core demo review every
+    bash tests/vm.sh six u6 u7 u8     # the rest
+    bash tests/vm.sh core             # one file
+    SHOW=. bash tests/vm.sh core      # every line, to see where something hangs
+    LIMIT=1800 bash tests/vm.sh new   # allow a slow file more than 900 seconds
+    ONLY=editor,find bash tests/vm.sh every   # some parts only
+    bash tests/vm.sh delete           # remove the VM
+
+The first run creates an Ubuntu VM called `hatchui` and installs what is needed; later runs reuse it and stop it afterwards. All files take 20 to 25 minutes.
+
+On a throwaway Linux machine, as root (openssh-server, tmux, vim, curl, Rust, and Python with `playwright`, `openpyxl`, `pillow`, plus `playwright install --with-deps chromium`):
+
+    cd src-tauri && cargo build --no-default-features --features dev && cd ..
+    export DEVSERVER=$PWD/src-tauri/target/debug/devserver
+    python3 tests/ui.py
+
+**Never run them on a machine you care about.** They add and delete users (`scask`, `scfree`, `scnone`), a sudoers file and SSH servers.
+
+## Read the result
+
+Each file prints `ok` or `FAIL` for every check and ends with `N checks, M failed`. **The exit code is 0 even when checks fail**, so read that last line; a missing last line means the file crashed or timed out. `tests/vm.sh` shows only failures and totals.
+
+A failure on a busy machine can be a timeout: run that file again alone before changing code. On an 8 GB Mac, run one VM at a time.
+
+## What each file checks
+
+| File | Checks | Covers |
+| --- | --- | --- |
+| `ui.py` | 68 | The basics end to end: host keys, logins, root with and without a password, splits, Vim, files, tunnels, a local terminal, reconnect, the spreadsheet. It also holds the shared setup the other files reuse. |
+| `cases.py` | 85 | The longer test list: login, root, terminal, splits, files, colors, tunnels, startup commands, the SFTP screen. |
+| `new.py` | 145 | Server form, SSH keys, typed `user@host`, defaults, themes, many tabs, the file columns, the editor. |
+| `core.py` | 97 | The Rust core: group settings, variables, agent forwarding, telnet, SCP, session logs, new keys, Kubernetes with a stand-in `kubectl`. |
+| `fixes.py` | 14 | Earlier bugs: drop target, uploads over owned files and links, selection across folders. |
+| `layout.py` | 8 | Every screen at several window sizes: nothing off screen, overlapping or cut. |
+| `demo.py` | 33 | Open all, multi-select, drag to a group, Reconnect, snippet fill-in, Telnet and SCP from the form. |
+| `review.py` | 24 | Findings from the pre-release reviews. |
+| `six.py` | 25 | Production tabs, log search, links through a server, the finished-command dot, reconnecting to the same folder. |
+| `every.py` | 2 | Presses every control on every screen; reports unnamed or dead ones and script errors. |
+| `u6.py` | 16 | Sleeping tabs. |
+| `u7.py` | 21 | Resuming a cut upload or download. |
+| `u8.py` | 23 | A terminal in its own window. |
+
+Counts are from 0.4.6 and grow as checks are added.
+
+## What these tests cannot show
+
+Check by hand on a Mac: dropping files from Finder, window glass, real separate windows, native menus, sleep and wake, trackpad scrolling in Vim, memory use, and a real Kubernetes cluster. `bash tests/lab.sh` starts a Rocky Linux server on your Mac to try the app against.
+
+## Add a check
+
+`ok('what should be true', condition, detail_shown)` records one check. `ui.py` is the base: the other files take its setup (`HEAD`) and cleanup (`TAIL`) as text and put their own steps between. For a new file, use the helpers in `common.py`, as `u6.py` does:
+
+    from common import run
+    run(r'''
+        servers([H1('a','alpha')]); conn('a'); trust(); until(lambda:live()==1)
+        ok('a terminal opens', panes()==1)
+    ''', 'mine')
+
+Useful there: `api(cmd, args)` calls the core, `see(text)` waits for terminal text, `ent(command)` types a command, `until(fn)` waits for a condition, `sh(command)` runs a shell command in the VM. Type with real key presses; filling a field can hide a broken key handler.

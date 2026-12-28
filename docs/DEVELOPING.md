@@ -27,6 +27,8 @@ Servers, logins, snippets and settings are in `~/Library/Application Support/SSH
 
 ## 4. Test
 
+The full guide, with what every file checks and how to add one, is [tests/README.md](../tests/README.md).
+
     bash tests/vm.sh            # layout new ui fixes cases core demo review every
     bash tests/vm.sh ui core    # only some
     bash tests/vm.sh u6 u7 u8   # sleeping tabs, resume, own window

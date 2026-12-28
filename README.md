@@ -259,7 +259,7 @@ The tests need Linux and root, because they create temporary users and SSH serve
 
 ## Not built yet
 
-Locking the whole app, and dragging a file out to a folder you choose in Finder. Working on the code: [docs/DEVELOPING.md](docs/DEVELOPING.md).
+Locking the whole app, and dragging a file out to a folder you choose in Finder. Working on the code: [docs/DEVELOPING.md](docs/DEVELOPING.md), [tests/README.md](tests/README.md), and for coding agents [AGENTS.md](AGENTS.md).
 
 ## License
 
