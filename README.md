@@ -183,7 +183,7 @@ Versions before 0.4.2 have no Updates page: install 0.4.2 by hand once.
 
 ## Security
 
-Read this before you use it on important servers.
+Read this before you use it on important servers. To report a problem, see [SECURITY.md](SECURITY.md).
 
 - **Saved passwords are plain text** in `~/Library/Application Support/SSHClient/hosts.xlsx`. The file can be read only by your user (mode 0600), but anyone who gets the file can read the passwords. Do not share or sync it. If you do not want this, choose **Ask me** or use SSH keys.
 - Pasted keys and passphrases stay in memory until you quit. They are never written to a file.
