@@ -151,6 +151,14 @@ try:
     ok('the window learns the folder too', until(lambda: g.evaluate('()=>ui.active.cwd').endswith('/some folder')))
     g.evaluate("()=>navigator.clipboard.writeText('echo pasted-ok')")
     g.keyboard.press('Control+v'); ok('Ctrl+V pastes', see('echo pasted-ok')); g.keyboard.press('Enter')
+    # What is filled into a snippet, and a folder opened from the Files panel, reach PowerShell as written.
+    nasty = "it's $env:USERNAME `n \"q\" & é [1]"
+    for n, form in enumerate(('echo {v}', "echo '{v}'", 'echo "{v}"')):
+        line = g.evaluate('([c,v])=>ui.fillIn(c,{v},null,true)', [f'Set-Content -Encoding utf8 -LiteralPath out{n}.txt -Value ' + form[5:], nasty])
+        ent(line); got = lambda: (home / 'some folder' / f'out{n}.txt').read_text(encoding='utf-8-sig').rstrip('\r\n')
+        ok(f'a filled snippet reaches PowerShell as typed: {form}', until(lambda: got() == nasty), (line, until(lambda: got() is not None, 2) and got()))
+    (home / 'some folder' / 'a [1] b').mkdir()
+    ent("Set-Location -LiteralPath 'a [1] b'"); ok('a folder with brackets is entered', until(lambda: call('cwd', {'id': pane}).endswith('/a [1] b')), call('cwd', {'id': pane}))
     g.keyboard.press('Control+Shift+K')
     ok('Ctrl+Shift+K searches', until(lambda: g.is_visible('#sheet') or g.is_visible('#menu') or g.is_visible('#dr') or g.is_visible('#pal'), 5))
     g.keyboard.press('Escape')
