@@ -21,10 +21,16 @@ def until(f, s=30):
         time.sleep(.2)
     return False
 
-# WebView2 takes the debugging port from the variable or, on some machines, only from this policy.
+# WebView2 takes the debugging port from the variable below or from this policy. In a process run as administrator,
+# as on GitHub's machines, only the machine-wide one counts.
 import winreg
 POLICY = r'Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-with winreg.CreateKey(winreg.HKEY_CURRENT_USER, POLICY) as k: winreg.SetValueEx(k, pathlib.Path(exe).name, 0, winreg.REG_SZ, '--remote-debugging-port=9222')
+set_in = []
+for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+    try:
+        with winreg.CreateKey(hive, POLICY) as k: winreg.SetValueEx(k, pathlib.Path(exe).name, 0, winreg.REG_SZ, '--remote-debugging-port=9222')
+        set_in.append(hive)
+    except PermissionError: pass
 app = subprocess.Popen([exe], env=dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222'))
 try:
   with sync_playwright() as p:
@@ -56,7 +62,8 @@ try:
         own()[0].keyboard.press('Control+Shift+W'); ok('and closes again', until(lambda: not own()))
     ok('no errors in the window', not errs, errs[:4])
 finally:
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, POLICY, 0, winreg.KEY_SET_VALUE) as k: winreg.DeleteValue(k, pathlib.Path(exe).name)
+    for hive in set_in:
+        with winreg.OpenKey(hive, POLICY, 0, winreg.KEY_SET_VALUE) as k: winreg.DeleteValue(k, pathlib.Path(exe).name)
     subprocess.run(['taskkill', '/F', '/T', '/PID', str(app.pid)], capture_output=True)
     print(CNT, 'checks,', fails, 'failed')
     sys.exit(1 if fails or not CNT else 0)

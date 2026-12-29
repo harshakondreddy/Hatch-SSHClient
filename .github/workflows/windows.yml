@@ -98,6 +98,7 @@ jobs:
         timeout-minutes: 30
         run: |
           sudo rm -f /usr/local/bin/kubectl /usr/bin/kubectl   # core.py checks a machine without one, like the test VM
+          sudo rm -f /etc/skel/.bash_profile   # the runner's new users would skip .bashrc; stock Ubuntu has no such file
           sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server tmux vim >/dev/null
           sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install -q playwright==1.63.0 openpyxl pillow
           sudo /opt/t/bin/playwright install --with-deps chromium >/dev/null
@@ -108,12 +109,6 @@ jobs:
             tail -1 $f.log | grep -q ' 0 failed' || failed=1
           done
           exit $failed
-      - name: What the runner's shells read, when a test failed
-        if: failure()
-        run: |
-          ls -la /etc/skel /etc/profile.d
-          cat /etc/skel/.profile
-          grep -vE '^\s*(#|$)' /etc/bash.bashrc
 
   mac:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
