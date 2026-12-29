@@ -69,7 +69,7 @@ fn write(p: &Path, book: &Book) -> Result<()> {
     w.save(&tmp)?; load(&tmp)?; fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?; // Windows syncs only a file opened for writing
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?; }
     if p.exists() { fs::copy(p, p.with_extension("backup.xlsx"))?; }
-    fs::rename(tmp, p)?; Ok(())
+    fs::rename(tmp, p).map_err(|e| if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) { anyhow::Error::new(e).context("hosts.xlsx is open in another program, such as Excel. Close it there, then try again") } else { e.into() })
 }
 fn stamp(p: &Path) -> Option<SystemTime> { fs::metadata(p).ok()?.modified().ok() }
 

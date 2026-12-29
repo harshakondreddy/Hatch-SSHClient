@@ -19,3 +19,14 @@ fn dir() -> PathBuf { std::env::temp_dir().join(format!("hatch-u-{}", new_id()))
     let r = s.rows("Hosts"); assert_eq!((r[0]["password"].as_str(), r[1]["password"].as_str()), ("p", "p")); assert!(!r[2].contains_key("password") && !r[0].contains_key("pw") && !r[1].contains_key("from"));
     let _ = fs::remove_dir_all(d);
 }
+/// Excel lets others read the file it has open, but not replace it.
+#[cfg(windows)]
+#[test] fn a_file_held_open_by_another_program_says_so_and_is_kept() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = dir(); let p = d.join("hosts.xlsx"); let mut s = Store::open(p.clone()).unwrap(); s.put("Snippets", &[json!({"id":"a","name":"before"})]).unwrap();
+    let held = fs::OpenOptions::new().read(true).write(true).share_mode(1).open(&p).unwrap();
+    let e = s.put("Snippets", &[json!({"id":"a","name":"after"})]).unwrap_err().to_string(); assert!(e.contains("open in another program"), "{e}");
+    assert_eq!(s.rows("Snippets")[0]["name"], "before"); drop(held);
+    assert!(!p.with_extension("tmp.xlsx").exists()); s.put("Snippets", &[json!({"id":"a","name":"after"})]).unwrap(); assert_eq!(Store::open(p).unwrap().rows("Snippets")[0]["name"], "after");
+    let _ = fs::remove_dir_all(d);
+}
