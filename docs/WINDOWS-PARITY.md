@@ -30,6 +30,7 @@ Screenshot numbers are from [windows-gallery/](windows-gallery/).
 | Reconnect; tabs; sleeping tabs after 5 minutes (not with Vim open) | `new.py`, `six.py`, `u6.py` | Linux |
 | Snippets, run on many, session logs, command palette | `e2e.py`, `windows_sshd.py`, `ux.py`, desktop 09, 23 | Win |
 | 5,000 lines of history | `scrollback: 5000` in `ui/app.js`, `cases.py` T8, T12 | Linux |
+| Keys x jump host x startup commands; splits x type-in-all x highlight; themes x fonts x sizes | `combos.py` | Win, Linux |
 | Resume a cut transfer | `stress.py` | Win |
 | A copy of the spreadsheet is kept before each save | `functional.py` "kept beside it" | Win |
 

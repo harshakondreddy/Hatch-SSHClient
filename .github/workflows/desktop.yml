@@ -11,7 +11,12 @@ permissions:
   actions: read
 jobs:
   desktop:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same x64 installer on an ARM machine runs under Windows' emulation, as it would on an ARM laptop.
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
@@ -23,6 +28,7 @@ jobs:
       - name: Tools
         run: |
           pip install playwright==1.63.0 pillow pywinauto imageio-ffmpeg
+          if (-not (Test-Path C:\msys64\usr\bin\pacman.exe)) { choco install msys2 -y --no-progress --params '/InstallDir:C:\msys64 /NoUpdate' }
           C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed openssh
         shell: pwsh
       - name: The latest installer of this branch
@@ -58,6 +64,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: desktop-screens
+          name: desktop-screens-${{ matrix.os }}
           path: shots/
           if-no-files-found: ignore
