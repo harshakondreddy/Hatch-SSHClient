@@ -57,7 +57,7 @@ pub fn windows_name(n: &str) -> String {
     let mut s: String = n.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
     let kept = s.trim_end_matches(['.', ' ']).len(); if kept < s.len() || s.is_empty() { let gone = s.len() - kept; s.truncate(kept); s.push_str(&"_".repeat(gone.max(1))); }
     let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| ('1'..='9').contains(&c)));
+    let device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || (stem.chars().count() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| ('1'..='9').contains(&c) || "¹²³".contains(c)));
     if device { s.insert(0, '_') }
     s
 }
@@ -117,7 +117,7 @@ mod tests {
         for (shown, win) in [("/C:", "C:/"), ("/C:/Users/me", "C:/Users/me"), ("C:/x", "C:/x"), (r"C:\x", r"C:\x"), ("//box/share", "//box/share"), ("/", "/")] { assert_eq!(unslashed(shown), win, "{shown}"); }
     }
     #[test] fn names_windows_cannot_hold_are_changed() {
-        for (from, to) in [("a.txt", "a.txt"), (r"..\..\evil", r".._.._evil"), ("log 10:30?.txt", "log 10_30_.txt"), ("con", "_con"), ("NUL.tar.gz", "_NUL.tar.gz"), ("com1", "_com1"), ("com10", "com10"), ("console", "console"), ("end. ", "end__"), ("..", "__"), ("", "_"), ("tab\there", "tab_here"), (".bashrc", ".bashrc")] { assert_eq!(windows_name(from), to, "{from:?}"); }
+        for (from, to) in [("a.txt", "a.txt"), (r"..\..\evil", r".._.._evil"), ("log 10:30?.txt", "log 10_30_.txt"), ("con", "_con"), ("NUL.tar.gz", "_NUL.tar.gz"), ("com1", "_com1"), ("com10", "com10"), ("COM¹", "_COM¹"), ("lpt³.log", "_lpt³.log"), ("console", "console"), ("end. ", "end__"), ("..", "__"), ("", "_"), ("tab\there", "tab_here"), (".bashrc", ".bashrc")] { assert_eq!(windows_name(from), to, "{from:?}"); }
     }
     #[test] fn random_and_names() {
         let (mut a, mut b) = ([0u8; 16], [0u8; 16]); random(&mut a); random(&mut b); assert_ne!(a, b);
