@@ -21,13 +21,21 @@ def until(f, s=30):
         time.sleep(.2)
     return False
 
+# WebView2 takes the debugging port from the variable or, on some machines, only from this policy.
+import winreg
+POLICY = r'Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+with winreg.CreateKey(winreg.HKEY_CURRENT_USER, POLICY) as k: winreg.SetValueEx(k, pathlib.Path(exe).name, 0, winreg.REG_SZ, '--remote-debugging-port=9222')
 app = subprocess.Popen([exe], env=dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222'))
 try:
   with sync_playwright() as p:
     box = {}
     def connect():
-        box['b'] = p.chromium.connect_over_cdp('http://127.0.0.1:9222'); return True
-    ok('the app starts and shows its window', until(connect, 90) and app.poll() is None, app.poll())
+        try: box['b'] = p.chromium.connect_over_cdp('http://127.0.0.1:9222'); return True
+        except Exception as x: box['why'] = str(x)[:300]; raise
+    ok('the app starts and shows its window', until(connect, 90) and app.poll() is None, (app.poll(), box.get('why')))
+    if 'b' not in box:
+        print(subprocess.run(['powershell.exe', '-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object Name -match 'Hatch|msedgewebview2' | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"], capture_output=True, text=True).stdout[:4000])
+        raise SystemExit
     pages = lambda: [x for c in box['b'].contexts for x in c.pages]
     ok('the page is loaded', until(lambda: any(x.evaluate('()=>!!window.ui') for x in pages()), 60), [x.url for x in pages()])
     g = next(x for x in pages() if x.evaluate('()=>!!window.ui'))
@@ -48,6 +56,7 @@ try:
         own()[0].keyboard.press('Control+Shift+W'); ok('and closes again', until(lambda: not own()))
     ok('no errors in the window', not errs, errs[:4])
 finally:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, POLICY, 0, winreg.KEY_SET_VALUE) as k: winreg.DeleteValue(k, pathlib.Path(exe).name)
     subprocess.run(['taskkill', '/F', '/T', '/PID', str(app.pid)], capture_output=True)
     print(CNT, 'checks,', fails, 'failed')
     sys.exit(1 if fails or not CNT else 0)

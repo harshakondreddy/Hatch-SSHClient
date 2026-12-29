@@ -108,6 +108,12 @@ jobs:
             tail -1 $f.log | grep -q ' 0 failed' || failed=1
           done
           exit $failed
+      - name: What the runner's shells read, when a test failed
+        if: failure()
+        run: |
+          ls -la /etc/skel /etc/profile.d
+          cat /etc/skel/.profile
+          grep -vE '^\s*(#|$)' /etc/bash.bashrc
 
   mac:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
