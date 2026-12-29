@@ -1,6 +1,6 @@
 # The installed app itself, driven through WebView2: it starts, the window talks to the core over Tauri, PowerShell
 # runs, and a terminal moves into a window of its own. Run after installing: python tests/windows_app.py <Hatch.exe>
-import os, pathlib, subprocess, sys, tempfile, time
+import os, pathlib, subprocess, sys, tempfile, time, urllib.request
 from playwright.sync_api import sync_playwright
 
 exe = sys.argv[1]
@@ -35,15 +35,20 @@ app = subprocess.Popen([exe], env=dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_A
 try:
   with sync_playwright() as p:
     box = {}
+    pages = lambda: [x for c in box['b'].contexts for x in c.pages]
     def connect():
-        try: box['b'] = p.chromium.connect_over_cdp('http://127.0.0.1:9222'); return True
-        except Exception as x: box['why'] = str(x)[:300]; raise
-    ok('the app starts and shows its window', until(connect, 90) and app.poll() is None, (app.poll(), box.get('why')))
+        try:
+            box['b'] = p.chromium.connect_over_cdp('http://127.0.0.1:9222')
+            # The port answers before the window exists, and a connection made that early may never see it: start over.
+            if until(lambda: any(x.evaluate('()=>!!window.ui') for x in pages()), 10): return True
+            box['why'] = f'no page: {[x.url for x in pages()]} of ' + urllib.request.urlopen('http://127.0.0.1:9222/json/list', timeout=10).read().decode()[:600]
+            box.pop('b').close()
+        except Exception as x: box['why'] = str(x)[:300]
+        return False
+    ok('the app starts and shows its window', until(connect, 120) and app.poll() is None, (app.poll(), box.get('why')))
     if 'b' not in box:
         print(subprocess.run(['powershell.exe', '-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object Name -match 'Hatch|msedgewebview2' | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"], capture_output=True, text=True).stdout[:4000])
         raise SystemExit
-    pages = lambda: [x for c in box['b'].contexts for x in c.pages]
-    ok('the page is loaded', until(lambda: any(x.evaluate('()=>!!window.ui') for x in pages()), 60), [x.url for x in pages()])
     g = next(x for x in pages() if x.evaluate('()=>!!window.ui'))
     errs = []; g.on('pageerror', lambda e: errs.append(str(e)))
     ok('it runs inside Tauri', g.evaluate('()=>!!window.__TAURI__'))
