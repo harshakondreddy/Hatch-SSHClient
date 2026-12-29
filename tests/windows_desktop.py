@@ -253,7 +253,11 @@ try:
         app, b, g, h = launch(p, scale); place(h, 0, 0, min(SW, 1400), SH - 40); time.sleep(1)
         ok(f'at {int(scale * 100)}% the window is drawn larger', abs(g.evaluate('devicePixelRatio') - scale) < .01, g.evaluate('devicePixelRatio'))
         shot(f'scale-{int(scale * 100)}-servers'); real_click('#ns'); shot(f'scale-{int(scale * 100)}-add-server'); chord('esc')
-        lib('sftp'); shot(f'scale-{int(scale * 100)}-sftp'); quit_app(app, b); app = None
+        lib('sftp'); shot(f'scale-{int(scale * 100)}-sftp')
+        # Larger text with two terminals and the files open.
+        g.evaluate("()=>ui.connect('local')"); until(lambda: 'PS ' in g.evaluate('()=>ui.text()'), 60); g.evaluate("()=>document.querySelector('#tools [data-t=right]').click()")
+        ok(f'at {int(scale * 100)}% a second terminal opens beside the first', until(lambda: g.evaluate('()=>ui.panes.size') == 2, 30))
+        front(h); chord('ctrl', 'shift', 'b'); time.sleep(3); shot(f'scale-{int(scale * 100)}-split-files'); quit_app(app, b); app = None
     ok('no errors in the window', not errs, errs[:4])
 except Exception as x:
     import traceback; traceback.print_exc(); ok('ran to the end', False, x); shot('stopped-here')
