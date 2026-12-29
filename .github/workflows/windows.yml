@@ -80,7 +80,7 @@ jobs:
           path: shots/
           if-no-files-found: ignore
 
-  # The SSH side against real OpenSSH servers (the sshd that comes with Git for Windows).
+  # The SSH side against real OpenSSH servers (MSYS2's, which the runner has).
   windows-ssh:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
@@ -99,6 +99,9 @@ jobs:
       - name: Test build of the core
         run: cargo build --locked --no-default-features --features dev
         working-directory: src-tauri
+      - name: An OpenSSH server
+        run: C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed openssh
+        shell: pwsh
       - name: Keys, files, jump hosts, tunnels, proxy, agent, telnet and logs
         run: |
           pip install playwright==1.63.0

@@ -1,5 +1,5 @@
 # The app's SSH side on Windows against real OpenSSH servers: keys, the shell, files over SFTP and SCP, jump hosts,
-# tunnels, a proxy, the agent, telnet and logs. The servers are the sshd that comes with Git for Windows, run by this
+# tunnels, a proxy, the agent, telnet and logs. The servers are MSYS2's sshd (pacman -S openssh), run by this
 # test as the logged in user on spare ports. On Linux it uses /usr/sbin/sshd (as root, on a throwaway machine), which
 # is how to work on the test itself.
 # Run: cargo build --no-default-features --features dev, then: python tests/windows_sshd.py
@@ -13,8 +13,8 @@ DEV = os.environ.get('DEVSERVER', str(ROOT / 'src-tauri/target/debug' / ('devser
 T = pathlib.Path(tempfile.gettempdir()).resolve() / f'hatchd.{os.getpid()}.{int(time.time())}'
 home, srv = T / 'home', T / 'srv'
 for d in (home / '.ssh', home / 'Downloads', srv / 'a', srv / 'b'): d.mkdir(parents=True)
-GIT = pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Git/usr'
-def tool(name): return str(GIT / 'bin' / f'{name}.exe') if WIN else shutil.which(name)
+MSYS = pathlib.Path(os.environ.get('MSYS2_ROOT', r'C:\msys64')) / 'usr'
+def tool(name): return str(MSYS / 'bin' / f'{name}.exe') if WIN else shutil.which(name)
 USER = os.environ['USERNAME'] if WIN else os.environ.get('USER', 'root')
 CNT = fails = 0
 
@@ -42,7 +42,7 @@ def free():
     s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
 
 # ---- keys: one plain, one with a passphrase, one RSA
-keygen = str(GIT / 'bin/ssh-keygen.exe') if WIN else 'ssh-keygen'
+keygen = tool('ssh-keygen') if WIN else 'ssh-keygen'
 def make(name, kind='ed25519', phrase=''):
     r = run(keygen, '-q', '-t', kind, '-N', phrase, '-C', name, '-f', str(home / '.ssh' / name)); assert r.returncode == 0, r.stderr
 for n, k, p in (('plain', 'ed25519', ''), ('locked', 'ed25519', 'open sesame'), ('rsa', 'rsa', ''), ('host', 'ed25519', '')): make(n, k, p)
