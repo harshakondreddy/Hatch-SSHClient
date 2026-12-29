@@ -146,6 +146,7 @@ try:
         return int(x + (r['x'] + r['width'] / 2) * k), int(y + (r['y'] + r['height'] / 2) * k)
     def real_click(selector): front(h); click(*at(selector)); time.sleep(.5)
     shot('first-start')
+    note('the window says', repr(g.inner_text('body')[:300]))
 
     # Add a server by clicking and typing, as a person does.
     real_click('#ns'); shot('add-server-form')

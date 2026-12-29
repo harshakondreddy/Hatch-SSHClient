@@ -47,6 +47,14 @@ jobs:
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution stays: $_" }
           python tests/windows_desktop.py (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe')
+      # Small copies in the log, for whoever cannot download the artifact.
+      - name: Small copies of the screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          python -c "import base64,io,pathlib; from PIL import Image
+          for f in sorted(pathlib.Path('shots').glob('*.png')):
+              im = Image.open(f).convert('RGB'); im.thumbnail((1100, 1100)); b = io.BytesIO(); im.save(b, 'JPEG', quality=55); print('IMG', f.stem, base64.b64encode(b.getvalue()).decode())"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
