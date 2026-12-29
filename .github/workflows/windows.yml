@@ -97,6 +97,7 @@ jobs:
       - name: Browser tests of the interface and the core
         timeout-minutes: 30
         run: |
+          sudo rm -f /usr/local/bin/kubectl /usr/bin/kubectl   # core.py checks a machine without one, like the test VM
           sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server tmux vim >/dev/null
           sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install -q playwright==1.63.0 openpyxl pillow
           sudo /opt/t/bin/playwright install --with-deps chromium >/dev/null

@@ -71,7 +71,10 @@ async def serve(process):
         process.stdout.write('fake$ ')
     process.exit(0)
 
-async def agent_listener(conn): return True   # asyncssh makes a Unix socket for this; only the channel is wanted
+class Forwarded:   # asyncssh would make a Unix socket here; only its note that forwarding was asked for is wanted
+    def close(self): pass
+    def get_path(self): return 'forwarded'
+async def agent_listener(conn): conn._agent_listener = Forwarded(); return True
 asyncssh.SSHServerConnection.create_agent_listener = agent_listener
 
 def ssh_server():
