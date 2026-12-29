@@ -118,7 +118,21 @@ errs = []
 SW, SH = u.GetSystemMetrics(0), u.GetSystemMetrics(1); note('the desktop is', f'{SW}x{SH}')
 video = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '4', '-i', 'desktop', '-vf', 'scale=1280:-2', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', str(out / 'run.mp4')], stdin=subprocess.PIPE)
 app = b = None
+
+def as_downloaded(setup):
+    """What someone sees who downloads the installer: Windows' warning for a program it does not know. Only looked at."""
+    marked = T / 'Hatch-setup-from-the-web.exe'; shutil.copy(setup, marked)
+    with open(str(marked) + ':Zone.Identifier', 'w') as f: f.write('[ZoneTransfer]\r\nZoneId=3\r\n')
+    subprocess.Popen(['explorer.exe', str(marked)]); time.sleep(10); shot('downloaded-installer-warning')
+    note('after opening a downloaded installer, the front window is', repr(title(u.GetForegroundWindow())))
+    chord('esc'); time.sleep(1); subprocess.run(['taskkill', '/F', '/IM', marked.name], capture_output=True)
+    subprocess.run(['taskkill', '/F', '/IM', 'smartscreen.exe'], capture_output=True)
+
+def title(hw):
+    buf = ctypes.create_unicode_buffer(300); u.GetWindowTextW(hw, buf, 300); return buf.value
+
 try:
+  if os.environ.get('SETUP'): as_downloaded(os.environ['SETUP'])
   with sync_playwright() as p:
     app, b, g, h = launch(p)
     W_, H_ = min(1400, SW - 20), min(860, SH - 60); place(h, 0, 0, W_, H_)
