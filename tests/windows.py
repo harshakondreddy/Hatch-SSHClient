@@ -160,7 +160,7 @@ try:
     (home / 'some folder' / 'a [1] b').mkdir()
     ent("Set-Location -LiteralPath 'a [1] b'"); ok('a folder with brackets is entered', until(lambda: call('cwd', {'id': pane}).endswith('/a [1] b')), call('cwd', {'id': pane}))
     ent("echo 'héllo ✓ 日本'"); ok('other alphabets are shown as written', until(lambda: txt().count('héllo ✓ 日本') >= 2), txt()[-300:])
-    ent('Start-Sleep 60; echo ("wo" + "ke")'); time.sleep(2); g.keyboard.press('Control+c'); ent('echo ("after" + "-int")')
+    ent('Start-Sleep 60; echo ("wo" + "ke")'); time.sleep(2); g.keyboard.press('Control+c'); time.sleep(2); ent('echo ("after" + "-int")')   # an interrupt drops what is typed during it
     ok('Ctrl+C stops a running command', see('after-int', 15) and 'woke' not in txt())
     ent('cls'); g.set_viewport_size(dict(width=900, height=600)); time.sleep(1.5); cols = g.evaluate('()=>ui.active.term.cols')
     ent('echo "width=$($Host.UI.RawUI.WindowSize.Width)"'); ok('PowerShell learns the new size of the window', see(f'width={cols}', 10), cols)

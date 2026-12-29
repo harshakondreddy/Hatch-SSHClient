@@ -214,7 +214,9 @@ fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str)
     let ended_by = exit_of(kid, &master);
     std::thread::spawn(move || { while let Some(c) = rx.blocking_recv() { match c { Cmd::Input(b) => { if wr.write_all(&b).and_then(|_| wr.flush()).is_err() { break } } Cmd::Size(c, r) => { if let Some(m) = lock(&master).as_ref() { let _ = m.resize(size(c, r)); } } Cmd::Close => { let _ = killer.kill(); break } } } });
     let (core, rt) = (core.clone(), tokio::runtime::Handle::current());
-    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); let mut tail = vec![]; while let Ok(n) = rd.read(&mut b) { if n == 0 { break } if let Some((tx, t)) = todo.take() { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } match rt.block_on(credit.acquire_many(n as u32)) { Ok(p) => p.forget(), Err(_) => break } if let Some(l) = &mut log { l.add(&b[..n]) } follow(&dir, &mut tail, &b[..n]); core.send(id, &b[..n]) } drop(key); drop(log); drop(rd); let code = ended_by(); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
+    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); let mut tail = vec![]; while let Ok(n) = rd.read(&mut b) { if n == 0 { break } match rt.block_on(credit.acquire_many(n as u32)) { Ok(p) => p.forget(), Err(_) => break } if let Some(l) = &mut log { l.add(&b[..n]) } follow(&dir, &mut tail, &b[..n]); core.send(id, &b[..n]);
+        // PowerShell drops what is typed while it starts, so there the commands wait for its first prompt, which names its folder.
+        if let Some((tx, t)) = todo.take_if(|_| !cfg!(windows) || !lock(&dir).is_empty()) { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } } drop(key); drop(log); drop(rd); let code = ended_by(); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
     Ok(json!({"follow":true,"user":os::user().unwrap_or_default()}))
 }
 
