@@ -77,6 +77,12 @@ def editor(h):
         (base / 'pipes').mkdir(); os.mkfifo(base / 'pipes/p'); (base / 'pipes/f').write_text('f')
         call('download', {'id': fid, 'files': [at('pipes')], 'to': '', 'job': 12}); ok(f'{h}: nor a download of its folder', os.listdir(home / 'Downloads/pipes') == ['f'], os.listdir(home / 'Downloads/pipes'))
         shutil.rmtree(home / 'Downloads/pipes')
+        waiting = later('download', {'id': fid, 'files': [at('pipe')], 'to': '', 'job': 13})
+        r = g.evaluate('()=>Promise.race([window.pending, new Promise(y=>setTimeout(()=>y(null),10000))])')
+        ok(f'{h}: downloading a pipe by itself ends, and makes no file', r is not None and not (home / 'Downloads/pipe').exists(), (r, os.listdir(home / 'Downloads')))
+        if r is None:
+            with open(base / 'pipe', 'wb'): pass
+            waiting()
     call('close', {'id': fid})
 
 def transfers(h):
