@@ -3,7 +3,7 @@
 # Run on a throwaway machine after the test build: python tests/stress.py
 from sshd_harness import *
 import sshd_harness as H
-import concurrent.futures as cf
+import concurrent.futures as cf, re
 
 def P(p): return posix(p)
 
@@ -56,7 +56,7 @@ def open_and_close():
         g.evaluate("([h,w])=>{const p=ui.connect(h); if(w<0) return; return new Promise(y=>setTimeout(y,w))}", ['far' if n % 3 == 0 else 'box', (n % 7) * 40 - 40])
         answer(); close_all()
     ok('60 terminals closed at every moment of connecting leave none', g.evaluate('()=>ui.panes.size') == 0)
-    i = connect('far'); send(i, 'echo still-$((2+2))'); ok('and the next one works', see(i, 'still-4')); close_all(); quiet('open and close')
+    i = connect('far'); send(i, 'echo still-$((2+2))'); ok('and the next one works', see(i, 'still-4'), [l for s in servers for l in (T / f'{s}.log').read_text(errors='replace').splitlines() if re.search('drop|penalt|MaxStartups|refus', l, re.I)][-6:]); close_all(); quiet('open and close')
 
 def flood():
     i = connect('box'); t = time.time()

@@ -53,7 +53,10 @@ def sshd(name):
     port = free(); conf = T / f'sshd_{name}'
     conf.write_text('\n'.join([f'Port {port}', 'ListenAddress 127.0.0.1', f'HostKey {posix(home / ".ssh/host")}', f'AuthorizedKeysFile {posix(allowed)}',
         'PasswordAuthentication no', 'PubkeyAuthentication yes', 'StrictModes no', f'PidFile {posix(T / (name + ".pid"))}', 'AllowTcpForwarding yes',
-        'AllowAgentForwarding yes', 'PermitRootLogin yes', f'Subsystem sftp {"/usr/lib/ssh/sftp-server" if WIN else "internal-sftp"}', '']), newline='\n')
+        'AllowAgentForwarding yes', 'PermitRootLogin yes', 'MaxStartups 200:30:300', f'Subsystem sftp {"/usr/lib/ssh/sftp-server" if WIN else "internal-sftp"}', '']), newline='\n')
+    # The tests connect and give up hundreds of times in seconds. A newer sshd would start refusing this computer for that.
+    server = tool('sshd') if WIN else '/usr/sbin/sshd'
+    if run(server, '-t', '-f', posix(conf), '-o', 'PerSourcePenalties=no').returncode == 0: conf.write_text(conf.read_text() + 'PerSourcePenalties no\n', newline='\n')
     log = open(T / f'{name}.log', 'w')
     # sshd's helpers live in another folder and find the MSYS2 libraries only through the PATH.
     env = dict(os.environ, PATH=f"{MSYS / 'bin'}{os.pathsep}{os.environ['PATH']}") if WIN else None
