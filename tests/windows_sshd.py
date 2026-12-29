@@ -58,7 +58,9 @@ def sshd(name):
         'PasswordAuthentication no', 'PubkeyAuthentication yes', 'StrictModes no', f'PidFile {posix(T / (name + ".pid"))}', 'AllowTcpForwarding yes',
         'AllowAgentForwarding yes', 'PermitRootLogin yes', f'Subsystem sftp {"/usr/lib/ssh/sftp-server" if WIN else "internal-sftp"}', '']), newline='\n')
     log = open(T / f'{name}.log', 'w')
-    servers[name] = (subprocess.Popen([tool('sshd') if WIN else '/usr/sbin/sshd', '-D', '-e', '-f', posix(conf)], stdout=log, stderr=log), port)
+    # sshd's helpers live in another folder and find the MSYS2 libraries only through the PATH.
+    env = dict(os.environ, PATH=f"{MSYS / 'bin'}{os.pathsep}{os.environ['PATH']}") if WIN else None
+    servers[name] = (subprocess.Popen([tool('sshd') if WIN else '/usr/sbin/sshd', '-D', '-e', '-f', posix(conf)], stdout=log, stderr=log, env=env), port)
     assert until(lambda: socket.create_connection(('127.0.0.1', port), 1).close() or True, 20), (T / f'{name}.log').read_text()
     return port
 if not WIN: os.makedirs('/run/sshd', exist_ok=True)
