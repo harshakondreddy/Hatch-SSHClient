@@ -49,7 +49,10 @@ try:
     lib = lambda k: lambda: g.evaluate('k=>ui.lib(k)', k)
     def terminal():
         g.evaluate("()=>ui.connect('local')"); g.wait_for_function(r"()=>ui.active?.live && /[$#>]\s*$/.test(ui.text().trimEnd())", timeout=30000); time.sleep(.3)
-    def files(): terminal(); g.keyboard.press('Control+Shift+B'); time.sleep(.6)
+    def files():   # the window remembers whether the panel was open, and the shortcut only switches it
+        terminal()
+        if not g.is_visible('#fp'): g.keyboard.press('Control+Shift+B')
+        g.wait_for_selector('#fp .file', timeout=15000); time.sleep(.6)
     def then(first, step):
         def go(): first(); step()
         return go
