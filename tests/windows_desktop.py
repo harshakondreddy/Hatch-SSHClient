@@ -75,7 +75,9 @@ def windows(title_has):
 def place(h, x, y, w, hh):
     u.ShowWindow(h, 9); u.MoveWindow(h, x, y, w, hh, True); front(h)
 def front(h):
-    send(key(SC['alt']), key(SC['alt'], up=True)); u.SetForegroundWindow(h); time.sleep(.5)
+    # Only a process that has just sent input may take the foreground. A mouse "move" of nothing does it;
+    # a tap on Alt would put the window into its menu mode, where it stops answering.
+    send(INPUT(0, _U(mi=MI(0, 0, 0, 0x0001, 0, None)))); u.SetForegroundWindow(h); time.sleep(.5)
 
 # ---- a real SSH server (MSYS2's), for the app to talk to
 T = pathlib.Path(tempfile.gettempdir()).resolve() / f'desk.{int(time.time())}'; srv = T / 'srv'; drop = T / 'from-explorer'
