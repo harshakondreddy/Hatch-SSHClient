@@ -46,7 +46,7 @@ impl Shell<'_> {
         for e in &mut v { if e.link && dirs.contains(&e.name.as_str()) { e.dir = true } }
         Ok((at, v))
     }
-    pub async fn read(&self, p: &str, limit: u64) -> Result<Vec<u8>> { self.run(&format!("head -c {limit} -- {}", quote(p))).await }
+    pub async fn read(&self, p: &str, limit: u64) -> Result<Vec<u8>> { self.run(&format!("p={}; [ -f \"$p\" ] || {{ echo 'That is not a regular file' >&2; exit 1; }}; head -c {limit} -- \"$p\"", quote(p))).await }
 
     /// Sends bytes to `script`, which reads them on its input. The script's exit code says whether it worked.
     async fn feed<R: tokio::io::AsyncRead + Unpin>(&self, script: &str, mut from: R, mut step: impl FnMut(u64)) -> Result<()> {

@@ -41,3 +41,8 @@ use super::*;
     let mut changed = src[..200_000].to_vec(); *changed.last_mut().unwrap() ^= 1; assert_eq!(k(changed).await, None);
     let mut changed = src[..200_000].to_vec(); changed[0] ^= 1; assert_eq!(k(changed).await, None);
 }
+/// Only the list is looked at here: nothing is ever asked to delete a real system folder.
+#[test] fn system_folders_are_on_the_protected_list() {
+    for p in ["", "/", "/etc", "/etc/", "/usr//", "/home", "/root", "/var", "/boot"] { assert!(PROTECTED.contains(&p.trim_end_matches('/')), "{p}") }
+    for p in ["/etc/hosts", "/home/me", "/srv"] { assert!(!PROTECTED.contains(&p.trim_end_matches('/')), "{p}") }
+}

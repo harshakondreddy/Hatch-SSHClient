@@ -31,6 +31,8 @@ jobs:
       - name: Rust tests
         run: cargo test --locked --no-default-features --features dev
         working-directory: src-tauri
+      - name: Unit tests of the window
+        run: node --test tests/unit.test.mjs
       - name: Test build of the core
         run: cargo build --locked --no-default-features --features dev
         working-directory: src-tauri
@@ -114,9 +116,12 @@ jobs:
         shell: pwsh
       - name: Keys, files, jump hosts, tunnels, proxy, agent, telnet and logs
         run: |
-          pip install playwright==1.63.0
+          pip install playwright==1.63.0 openpyxl
           python -m playwright install chromium
           python tests/windows_sshd.py
+        timeout-minutes: 15
+      - name: Functional tests, the edges of each feature
+        run: python tests/functional.py
         timeout-minutes: 15
       - uses: actions/upload-artifact@v4
         if: always()
