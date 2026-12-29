@@ -357,3 +357,6 @@ pub fn import(core: &Core) -> Result<V> {
         rows[i]["jump"] = json!(chain.last()) }
     Ok(json!(rows))
 }
+#[cfg(test)]
+#[path = "unit/ssh.rs"]
+mod unit;

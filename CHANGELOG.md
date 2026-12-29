@@ -4,6 +4,7 @@
 
 - Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.
 - Fixed, on the Mac too: running a command on a jump host and a server behind it at once could end the second with "Disconnected".
+- Fixed, on the Mac too: unusual output from a server could make a session log use more and more memory.
 - Fixed: a change that finished saving after you had left the Servers screen could raise an error in the window.
 
 ## 0.4.6

@@ -134,3 +134,6 @@ mod tests {
         fs::write(&p, b"broken").unwrap(); assert!(Store::open(p).unwrap().rows("Hosts").len() >= 2);
     }
 }
+#[cfg(test)]
+#[path = "unit/store.rs"]
+mod unit;

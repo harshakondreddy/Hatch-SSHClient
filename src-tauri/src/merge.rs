@@ -6,3 +6,6 @@ pub fn merge(base: &Rows, mine: &Rows, theirs: &Rows) -> (Rows, Vec<Conflict>) {
     (Some(b), Some(r), None) | (Some(b), None, Some(r)) => if r != b { bad.push(Conflict::DeletedVsEdited { id: id.clone() }); out.insert(id.clone(), r.clone()); },
     (b, Some(m), Some(t)) => { let e = Row::new(); let b = b.unwrap_or(&e); let mut r = Row::new(); for c in m.keys().chain(t.keys()) { let g = |x: &Row| x.get(c).cloned().unwrap_or_default(); let (bv, mv, tv) = (g(b), g(m), g(t));
         let v = if mv == tv || tv == bv { mv } else if mv == bv { tv } else { if !bad.iter().any(|x| matches!(x, Conflict::Cell { id: i, col, .. } if i == id && col == c)) { bad.push(Conflict::Cell { id: id.clone(), col: c.clone(), mine: mv.clone(), theirs: tv }) } mv }; r.insert(c.clone(), v); } out.insert(id.clone(), r); } } } (out, bad) }
+#[cfg(test)]
+#[path = "unit/merge.rs"]
+mod unit;

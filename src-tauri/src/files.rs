@@ -264,3 +264,6 @@ mod windows_tests {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+#[cfg(test)]
+#[path = "unit/files.rs"]
+mod unit;

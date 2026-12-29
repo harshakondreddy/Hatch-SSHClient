@@ -81,3 +81,6 @@ mod tests {
         assert_eq!(notes("## Install\n- no\n\n## Changes\n\nAdded:\n- one\n- two\n"), ["one", "two"]);
     }
 }
+#[cfg(test)]
+#[path = "unit/update.rs"]
+mod unit;

@@ -230,3 +230,6 @@ mod tests {
         follow(&dir, &mut tail, &[b'x'; 9000]); assert!(tail.len() < 8);
     }
 }
+#[cfg(test)]
+#[path = "unit/term.rs"]
+mod unit;

@@ -57,7 +57,7 @@ impl Log {
                         b'C' => for _ in 0..n.max(1).min(self.line.len()) { self.at = ahead(&self.line, self.at) },
                         b'D' => for _ in 0..n.max(1).min(self.line.len()) { self.at = back(&self.line, self.at) },
                         b'P' => { let mut e = self.at; for _ in 0..n.max(1).min(self.line.len()) { e = ahead(&self.line, e) } if self.at < e { self.line.drain(self.at..e); } }
-                        b'@' => { if self.at <= self.line.len() { for _ in 0..n.clamp(1, 512) { self.line.insert(self.at, b' ') } } }
+                        b'@' => { if self.at <= self.line.len() { for _ in 0..n.clamp(1, 512).min((16usize << 10).saturating_sub(self.line.len())) { self.line.insert(self.at, b' ') } } }
                         _ => {}
                     }
                 } else if p.len() < 64 { p.push(c) },
@@ -135,3 +135,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+#[cfg(test)]
+#[path = "unit/logs.rs"]
+mod unit;

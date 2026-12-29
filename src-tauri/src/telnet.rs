@@ -49,3 +49,6 @@ mod tests {
         assert_eq!(write(b"a\r"), b"a\r\0");
     }
 }
+#[cfg(test)]
+#[path = "unit/telnet.rs"]
+mod unit;

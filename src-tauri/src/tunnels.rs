@@ -70,3 +70,6 @@ pub async fn set(core: &Arc<Core>, id: &str, on: bool) -> Result<V> {
     if lock(&core.turns).get(id) != Some(&turn) { drop(all); if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } ssh::release(core, &r.host).await; return Ok(V::Null) }
     all.insert(id.into(), r); Ok(V::Null)
 }
+#[cfg(test)]
+#[path = "unit/tunnels.rs"]
+mod unit;

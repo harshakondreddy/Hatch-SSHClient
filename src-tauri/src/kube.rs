@@ -283,3 +283,6 @@ mod tests {
         assert!(name("-x").is_err() && name("a b").is_err() && name("web-1.shop").is_ok());
     }
 }
+#[cfg(test)]
+#[path = "unit/kube.rs"]
+mod unit;
