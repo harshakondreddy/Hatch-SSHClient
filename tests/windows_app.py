@@ -61,6 +61,10 @@ try:
     g.keyboard.press('Control+Shift+O')
     own = lambda: [x for x in pages() if 'pop.html' in x.url]
     ok('a terminal opens in its own window', until(lambda: own() and own()[0].evaluate('()=>!!window.popup')), [x.url for x in pages()])
+    if not own():
+        print('   popped:', g.evaluate('()=>[...ui.panes.values()].map(p=>[p.id,!!p.popped,!!p.cut])'), 'window says:', g.inner_text('body')[-400:])
+        print('   targets:', urllib.request.urlopen('http://127.0.0.1:9222/json/list', timeout=10).read().decode()[:1500])
+        g.screenshot(path=str(shots / 'app-2-failed.png'))
     if own():
         ok('with the history', until(lambda: own()[0].evaluate("()=>Array.from({length:popup.term.buffer.active.length},(_,i)=>popup.term.buffer.active.getLine(i).translateToString(true)).join('\\n')").find('sum=42') >= 0))
         own()[0].screenshot(path=str(shots / 'app-2-own-window.png'))
