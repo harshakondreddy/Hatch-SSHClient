@@ -4,6 +4,8 @@
 # For a throwaway machine (GitHub's runners): python tests/windows_desktop.py <Hatch.exe>
 import ctypes, os, pathlib, shutil, socket, subprocess, sys, tempfile, time
 from ctypes import wintypes as W
+# pywinauto needs the "six" package, and tests/six.py would be found first: take this folder off the search path.
+sys.path = [p for p in sys.path if pathlib.Path(p or '.').resolve() != pathlib.Path(__file__).resolve().parent]
 from playwright.sync_api import sync_playwright
 from PIL import ImageGrab
 import imageio_ffmpeg, winreg
