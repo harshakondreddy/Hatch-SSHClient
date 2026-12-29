@@ -157,7 +157,7 @@ def saved():
     ok('a server typed into the spreadsheet appears', len(hand) == 1 and hand[0].get('port') == str(A), hand)
     g.reload(); g.wait_for_function('window.ui'); time.sleep(.5)
     i = connect(hand[0]['id']); send(i, 'echo hand-$((1+1))'); ok('and connects', see(i, 'hand-2')); close_all()
-    call('save', {'sheet': 'Hosts', 'rows': rows}); wb = openpyxl.load_workbook(x); ws = wb['Hosts']; head = [c.value for c in ws[1]]
+    call('save', {'sheet': 'Hosts', 'rows': rows}); ok('the spreadsheet as it was before the save is kept beside it', x.with_name('hosts.backup.xlsx').is_file(), list(x.parent.iterdir())); wb = openpyxl.load_workbook(x); ws = wb['Hosts']; head = [c.value for c in ws[1]]
     ok('a column added by hand survives a save', 'my column' in head and ws.cell(2, head.index('my column') + 1).value == 'mine', head)
     before = len(call('init')['Hosts']); call('save', {'sheet': 'Hosts', 'rows': rows})
     time.sleep(1.1); x.write_bytes(b'not a spreadsheet'); r = api('init')
