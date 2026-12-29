@@ -739,6 +739,15 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 #pd{background:#ff5f57}#pmin{background:#febc2e}#pmax{background:#28c840}
 #pd::before{content:'\00d7'}#pmin::before{content:'\2212'}#pmax::before{content:'+'}
 #page .wbtns:hover button,#page .wbtns button:focus-visible{color:rgba(0,0,0,.6)}
+/* On Windows they are Windows' own: minimize, maximize, close, flat, in the top right corner. */
+:root.win #page .wbtns{position:absolute;top:0;right:0;z-index:2;gap:0;padding:0}
+:root.win #page .wbtns button{width:40px;height:30px;border-radius:0;background:none;box-shadow:none;color:var(--ink);font:12px/30px "Segoe UI Symbol",system-ui,sans-serif;text-align:center}
+:root.win #pmin{order:1}:root.win #pmax{order:2}:root.win #pd{order:3}
+:root.win #pmax::before{content:'\25a1'}:root.win #pd::before{content:'\2715'}
+:root.win #page .wbtns button:hover,:root.win #page .wbtns button:focus-visible{color:var(--ink);background:var(--fill)}
+:root.win #page .wbtns #pd:hover{color:#fff;background:#c42b1c}
+:root.win #page header{padding-right:128px}
+:root.win #page.min nav{padding-right:128px}:root.win #page.min .wbtns{top:50%;transform:translateY(-50%)}
 #page.min{resize:none;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr)}
 #page.min #pm,#page.min #pn{display:none}
 #page.min nav{display:flex;align-items:center;gap:10px;padding:0 12px;border:0}

@@ -230,8 +230,18 @@ try:
     for look in ('dark', 'light'):
         real_click(f'#pg .seg[data-g=look] [data-v={look}]'); time.sleep(1); shot(f'settings-{look}')
         real_click('#pd'); shot(f'servers-{look}'); front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10)
+    edge = g.evaluate("()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return [r('#page').right-r('#pd').right, r('#pd').left-r('#pmax').left, r('#pmax').left-r('#pmin').left]}")
+    ok('the Settings panel has its buttons where Windows has them', edge[0] < 3 and edge[1] > 0 and edge[2] > 0, edge)
     for page in ('color', 'data', 'logs', 'keys'): real_click(f'#pn [data-g={page}]'); shot('settings-' + page)
     real_click('#pd')
+
+    # Command Prompt as the local terminal, chosen in Settings: the file list follows it too.
+    front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10); real_click('#pn [data-g=data]'); shot('settings-local-terminal')
+    g.select_option('#lsh', 'cmd'); real_click('#pd'); g.evaluate("()=>ui.connect('local')")
+    ok('Command Prompt opens', until(lambda: text().rstrip().endswith('>') and 'PS ' not in text(), 60), text()[-200:]); real_click('.pane.on .tt'); type_text('cd /d C:\\Windows'); chord('enter')
+    if g.is_hidden('#files'): front(h); chord('ctrl', 'shift', 'b')
+    ok('and the file list follows its folder', until(lambda: 'Windows' in g.input_value('#pi'), 20), g.input_value('#pi')); shot('command-prompt')
+    front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10); real_click('#pn [data-g=data]'); g.select_option('#lsh', 'ps'); real_click('#pd')
 
     # Small and large windows.
     for w, hh in ((660, 440), (SW, SH - 40)):

@@ -71,9 +71,9 @@ pub async fn files(core: &Arc<Core>, id: u32, host: &str) -> Result<V> {
 /// The connection is gone: tell the file sessions that used it. Terminals notice by themselves.
 pub fn lost(core: &Core, host: &str) { let mut p = lock(&core.panes); let gone: Vec<u32> = p.iter().filter(|(_, p)| p.files && p.host == host && p.conn.as_ref().is_some_and(|c| c.h.is_closed())).map(|(i, _)| *i).collect(); for i in &gone { p.remove(i); } drop(p); for i in gone { ended(core, i, None, true) } }
 
-pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, run: &str, kube: &str) -> Result<V> {
+pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, run: &str, kube: &str, shell_name: &str) -> Result<V> {
     if id == 0 || lock(&core.panes).contains_key(&id) { bail!("That terminal is already open") }
-    if host == "local" { return local(core, id, cols, rows, run, kube) }
+    if host == "local" { return local(core, id, cols, rows, run, kube, shell_name) }
     let h = core.host(host)?; if h.telnet { return plain(core, id, h, cols, rows).await }
     let conn = ssh::get(core, &h).await?;
     let (mut conn, mut refused) = (conn, 0);
@@ -164,16 +164,22 @@ impl KeyFile {
 const MAC_PROMPT: &str = r#"[ "$PS1" = '\h:\W \u\$ ' ] && PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '; unset PROMPT_COMMAND"#;
 /// The user's own shell, as a login shell.
 #[cfg(not(windows))]
-fn shell() -> CommandBuilder {
+fn shell(_: &str) -> CommandBuilder {
     let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()); let mut c = CommandBuilder::new(&sh); c.arg("-l"); c.env("BASH_SILENCE_DEPRECATION_WARNING", "1"); c.env("CLICOLOR", "1"); if sh.ends_with("bash") { c.env("PROMPT_COMMAND", MAC_PROMPT) } if std::env::var("LANG").is_err() { c.env("LANG", "en_US.UTF-8") } c
 }
 /// Before each prompt PowerShell says which folder it is in (OSC 9;9), after the user's own profile and prompt.
 /// PowerShell does not move its process along with "cd", so asking the system would not tell.
 #[cfg(windows)]
 const PS_PROMPT: &str = "$global:HatchPrompt = $function:prompt; function global:prompt { if ($PWD.Provider.Name -eq 'FileSystem') { [Console]::Write([string][char]27 + ']9;9;' + $PWD.ProviderPath + [char]7) } & $global:HatchPrompt }";
-/// PowerShell 7 when it is installed, else the one that comes with Windows.
+/// PowerShell 7 when it is installed, else the one that comes with Windows. Command Prompt and WSL by choice.
 #[cfg(windows)]
-fn shell() -> CommandBuilder {
+fn shell(name: &str) -> CommandBuilder {
+    match name {
+        // Command Prompt says where it is the same way, through its prompt.
+        "cmd" => { let mut c = CommandBuilder::new("cmd.exe"); c.env("PROMPT", "$e]9;9;$p$e\\$p$g"); return c }
+        "wsl" => return CommandBuilder::new("wsl.exe"),
+        _ => {}
+    }
     let pwsh = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("pwsh.exe")).find(|p| p.is_file()));
     let mut c = CommandBuilder::new(pwsh.map(|p| p.into_os_string()).unwrap_or_else(|| "powershell.exe".into())); c.args(["-NoLogo", "-NoExit", "-Command", PS_PROMPT]); c
 }
@@ -183,7 +189,7 @@ fn follow(dir: &Mutex<String>, tail: &mut Vec<u8>, b: &[u8]) {
     const MARK: &[u8] = b"\x1b]9;9;";
     tail.extend_from_slice(b);
     while let Some(i) = tail.windows(MARK.len()).position(|w| w == MARK) {
-        let from = i + MARK.len(); let Some(n) = tail[from..].iter().position(|c| *c == 7) else { tail.drain(..i); if tail.len() > 4096 { tail.clear() } return };
+        let from = i + MARK.len(); let Some(n) = tail[from..].iter().position(|c| *c == 7 || *c == 0x1b) else { tail.drain(..i); if tail.len() > 4096 { tail.clear() } return };
         *lock(dir) = os::shown(std::path::Path::new(&*String::from_utf8_lossy(&tail[from..from + n]))); tail.drain(..from + n + 1);
     }
     let cut = tail.len().saturating_sub(MARK.len() - 1); tail.drain(..cut);
@@ -201,9 +207,9 @@ fn exit_of(mut kid: Box<dyn portable_pty::Child + Send + Sync>, master: &Master)
     let waiting = std::thread::spawn(move || { let code = kid.wait().ok().map(|s| s.exit_code()); std::thread::sleep(Duration::from_millis(200)); let m = lock(&master).take(); drop(m); code });
     move || waiting.join().ok().flatten()
 }
-fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str) -> Result<V> {
+fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str, shell_name: &str) -> Result<V> {
     let size = |c, r| PtySize { cols: c, rows: r, pixel_width: 0, pixel_height: 0 }; let pty = native_pty_system().openpty(size(cols, rows))?;
-    let mut c = shell(); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.cwd(&core.home);
+    let mut c = shell(shell_name); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.cwd(&core.home);
     // kubectl works here too: the one inside the app, after any of your own.
     if let Some(d) = crate::kube::inside() { let base = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()); c.env("PATH", std::env::join_paths(std::env::split_paths(&base).chain([d]))?) }
     // A pasted kubeconfig, for a pod shell or live logs: a private file that lasts as long as this terminal.
@@ -213,16 +219,21 @@ fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str)
     let mut log = Log::start(core, if cfg!(windows) { "This PC" } else { "This Mac" });
     let ended_by = exit_of(kid, &master);
     std::thread::spawn(move || { while let Some(c) = rx.blocking_recv() { match c { Cmd::Input(b) => { if wr.write_all(&b).and_then(|_| wr.flush()).is_err() { break } } Cmd::Size(c, r) => { if let Some(m) = lock(&master).as_ref() { let _ = m.resize(size(c, r)); } } Cmd::Close => { let _ = killer.kill(); break } } } });
-    let (core, rt) = (core.clone(), tokio::runtime::Handle::current());
+    let (core, rt, waits) = (core.clone(), tokio::runtime::Handle::current(), cfg!(windows) && shell_name != "wsl");
     std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); let mut tail = vec![]; while let Ok(n) = rd.read(&mut b) { if n == 0 { break } match rt.block_on(credit.acquire_many(n as u32)) { Ok(p) => p.forget(), Err(_) => break } if let Some(l) = &mut log { l.add(&b[..n]) } follow(&dir, &mut tail, &b[..n]); core.send(id, &b[..n]);
         // PowerShell drops what is typed while it starts, so there the commands wait for its first prompt, which names its folder.
-        if let Some((tx, t)) = todo.take_if(|_| !cfg!(windows) || !lock(&dir).is_empty()) { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } } drop(key); drop(log); drop(rd); let code = ended_by(); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
+        if let Some((tx, t)) = todo.take_if(|_| !waits || !lock(&dir).is_empty()) { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } } drop(key); drop(log); drop(rd); let code = ended_by(); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
     Ok(json!({"follow":true,"user":os::user().unwrap_or_default()}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn the_folder_command_prompt_reports_is_kept() {
+        let (d, mut tail) = (Mutex::new(String::new()), vec![]);
+        follow(&d, &mut tail, b"\x1b]9;9;/tmp/a b\x1b\\C:\\>");   // ended by ESC \, as cmd's prompt can write it
+        assert!(lock(&d).ends_with("a b"), "{}", lock(&d));
+    }
     #[test] fn the_folder_powershell_reports_is_kept() {
         let (dir, mut tail) = (Mutex::new(String::new()), vec![]);
         follow(&dir, &mut tail, b"text \x1b]9;9;/tmp/a\x07PS> "); assert_eq!(*lock(&dir), "/tmp/a");

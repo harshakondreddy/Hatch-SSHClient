@@ -127,7 +127,7 @@ impl Core {
                 let r = tokio::select! { r = term::files(self, id, s(&a, "host")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
                 lock(&self.opening).remove(&id); r }
             "open" => { let stop = Arc::new(tokio::sync::Notify::new()); lock(&self.opening).insert(id, stop.clone());
-                let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run"), s(&a, "kube")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
+                let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run"), s(&a, "kube"), s(&a, "shell")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
                 lock(&self.opening).remove(&id); r }
             "kube" => kube::rows(self, &a).await,
             "kube_text" => kube::text(self, &a).await,
