@@ -154,7 +154,7 @@ try:
         pt = W.POINT(0, 0); u.ClientToScreen(h, ctypes.byref(pt)); return pt.x, pt.y
     def at(selector):
         """The middle of something in the window, in desktop pixels."""
-        r = g.locator(selector).first.bounding_box(); k = g.evaluate('devicePixelRatio'); x, y = origin()
+        g.locator(selector).first.scroll_into_view_if_needed(); r = g.locator(selector).first.bounding_box(); k = g.evaluate('devicePixelRatio'); x, y = origin()
         return int(x + (r['x'] + r['width'] / 2) * k), int(y + (r['y'] + r['height'] / 2) * k)
     def real_click(selector): front(h); click(*at(selector)); time.sleep(.5)
     shot('first-start')
