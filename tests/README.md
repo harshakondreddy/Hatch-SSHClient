@@ -53,7 +53,7 @@ A failure on a busy machine can be a timeout: run that file again alone before c
 | `u8.py` | 23 | A terminal in its own window. |
 | `functional.py` | 94 | Each feature at its edges, over SFTP and SCP: awkward file names, the editor's rules, cancelled transfers, changed host keys, snippets in a real shell, the spreadsheet edited or damaged, nonsense requests. Also runs on Windows. |
 | `e2e.py` | 32 | Whole tasks by clicking and typing, from an empty server list to a restart. Also runs on Windows. |
-| `stress.py` | 41 | Pressure: 30 terminals, 60 MB of output, 2000 files (500 on Windows), 400 tunnelled connections, a line cut mid transfer, 2000 servers. Fails if a connection is left open. Also runs on Windows. |
+| `stress.py` | 41 | Pressure: 30 terminals, 50 MB of output, 2000 files (500 on Windows), 400 tunnelled connections, a line cut mid transfer, 2000 servers. Fails if a connection is left open. Also runs on Windows. |
 
 Unit tests: `cargo test` in `src-tauri` (the core; the cases are in `src-tauri/src/unit/`) and `node --test tests/unit.test.mjs` (split layout, highlighting, Windows keys and paths). `functional.py`, `e2e.py` and `stress.py` share `sshd_harness.py`, which starts its own two SSH servers in a temporary folder.
 
