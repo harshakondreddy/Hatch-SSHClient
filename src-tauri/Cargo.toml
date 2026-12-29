@@ -2,7 +2,7 @@
 name = "sshclient"
 version = "0.4.6"
 edition = "2024"
-description = "A compact SSH client for the Mac"
+description = "A compact SSH client for the Mac and Windows"
 publish = false
 
 [lib]
@@ -60,6 +60,11 @@ objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSAccessibility"]
 objc2-foundation = { version = "0.3", features = ["NSString", "NSError"] }
 objc2-local-authentication = { version = "0.3", features = ["LAContext", "LAError", "block2"] }
 window-vibrancy = "0.8"
+
+# Random numbers and the clipboard. The rest of Windows is reached through the standard library and tokio.
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+getrandom = "0.3"
 
 [profile.release]
 opt-level = "s"

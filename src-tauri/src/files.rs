@@ -1,5 +1,5 @@
 //! Files on a server as you or as root, and files on this Mac.
-use crate::{Core, lock, s, shellfs::{self, Shell}, ssh::Conn};
+use crate::{Core, lock, os, s, shellfs::{self, Shell}, ssh::Conn};
 use anyhow::{Context, Result, anyhow, bail};
 use russh_sftp::{client::SftpSession, protocol::OpenFlags};
 use serde_json::{Value as V, json};
@@ -89,10 +89,11 @@ pub async fn call(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
 }
 async fn run(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
     let conn = lock(&core.panes).get(&id).ok_or(anyhow!("Connect to a server first"))?.conn.clone(); let path = s(a, "path").to_string();
-    let path = match path.strip_prefix('~') { Some(rest) if cmd == "ls" && (rest.is_empty() || rest.starts_with('/')) => { let home = match &conn { None => core.home.to_string_lossy().into_owned(), Some(c) if a["root"] == true => "/root".into(), Some(c) => match side(core, c, false).await? { Side::Sftp(f) => f.canonicalize(".").await.map_err(ftp)?, Side::Shell(_) => crate::ssh::exec(&c.h, "echo \"$HOME\"").await?.0.trim().lines().last().unwrap_or_default().to_string() } }; format!("{home}{rest}") } _ => path };
+    let path = match path.strip_prefix('~') { Some(rest) if cmd == "ls" && (rest.is_empty() || rest.starts_with('/')) => { let home = match &conn { None => os::shown(&core.home), Some(c) if a["root"] == true => "/root".into(), Some(c) => match side(core, c, false).await? { Side::Sftp(f) => f.canonicalize(".").await.map_err(ftp)?, Side::Shell(_) => crate::ssh::exec(&c.h, "echo \"$HOME\"").await?.0.trim().lines().last().unwrap_or_default().to_string() } }; format!("{home}{rest}") } _ => path };
     if cmd == "copy" { // from one server to another, through a folder on this Mac that is removed again
         let to = lock(&core.panes).get(&(a["to"].as_u64().unwrap_or(0) as u32)).and_then(|p| p.conn.clone()).ok_or(anyhow!("The other server is not connected"))?; let from = conn.context("Copy starts on a server")?; let (f, t) = (side(core, &from, a["root"] == true).await?, side(core, &to, a["toRoot"] == true).await?);
         let tmp = std::env::temp_dir().join(format!("sshclient-{}", crate::nonce())); fs::create_dir(&tmp).await?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).await?; }
+        if cfg!(windows) && os::windows_name(base(&path)) != base(&path) { let _ = fs::remove_dir(&tmp).await; bail!("Windows cannot hold a file called {}. Rename it on the server first", base(&path)) }
         let at = tmp.join(base(&path)); let done = async { match &f { Side::Sftp(f) => take(core, f, ("", false), path.clone(), at.clone()).await?, Side::Shell(f) => f.take(path.clone(), &at).await? } match &t { Side::Sftp(t) => put(core, t, (&to.host.id, a["toRoot"] == true), at, s(a, "dir").into()).await, Side::Shell(t) => t.put(at, s(a, "dir").into()).await } }.await; let _ = fs::remove_dir_all(&tmp).await; return Ok(json!(done?)) }
     let Some(c) = conn else { return local(core, cmd, &path, a).await };
     let f = match side(core, &c, a["root"] == true).await? { Side::Sftp(f) => f, Side::Shell(sh) => return shell(core, &sh, cmd, path, a).await };
@@ -122,9 +123,9 @@ async fn run(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
         "rename" => { let to = s(a, "to").to_string(); if f.symlink_metadata(to.clone()).await.is_ok() { bail!("That name is taken") } f.rename(path, to).await.map_err(ftp)?; V::Null }
         "chmod" => { let mut m = f.metadata(path.clone()).await.map_err(ftp)?; let new = a["mode"].as_u64().context("no mode")? as u32 & 0o7777; m.permissions = Some(m.permissions.unwrap_or(0) & !0o7777 | new); m.size = None; m.uid = None; m.gid = None; m.atime = None; m.mtime = None; f.set_metadata(path, m).await.map_err(ftp)?; V::Null }
         "rm" => { if PROTECTED.contains(&path.trim_end_matches('/')) { bail!("This folder is protected in the app") } remove(&f, path).await?; V::Null }
-        "upload" => { let dir = path; let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += put(core, &f, (&c.host.id, a["root"] == true), PathBuf::from(p), dir.clone()).await?; }
+        "upload" => { let dir = path; let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += put(core, &f, (&c.host.id, a["root"] == true), os::path(p), dir.clone()).await?; }
             for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { arrived(core, &c.host.id, p, &dir) } json!(n) }
-        "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => PathBuf::from(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { // A resumed download goes to the name it had, not to a new one beside it.
+        "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => os::path(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { // A resumed download goes to the name it had, not to a new one beside it.
             let (who, name) = ((c.host.id.as_str(), a["root"] == true), key("n", &c.host.id, a["root"] == true, p, &to.to_string_lossy()));
             let before = lock(&core.halves).get(&name).and_then(|h| h.part.clone()).filter(|_| again());
             // Names that a cut download still has to arrive under are not given away.
@@ -134,7 +135,7 @@ async fn run(core: &Arc<Core>, id: u32, cmd: &str, a: &V) -> Result<V> {
                     let done = lock(&core.halves).get(&key("d", who.0, who.1, p, &x)).is_some_and(|h| h.part.is_none());
                     if done || !fs::metadata(&x).await.is_ok_and(|m| !m.is_dir()) { Promise(PathBuf::from(x)) } else { let t = promise(&to, base(p), &reserved); let mut h = lock(&core.halves); if let Some(half) = h.remove(&key("d", who.0, who.1, p, &x)) { h.insert(key("d", who.0, who.1, p, &t.0.to_string_lossy()), half); } t } }
                 None => promise(&to, base(p), &reserved) };
-            lock(&core.halves).insert(name, Half { part: Some(t.0.to_string_lossy().into_owned()), stamp: (0, 0) }); take(core, &f, who, p.to_string(), t.0.clone()).await?; at.push(t.0.clone()) }
+            lock(&core.halves).insert(name, Half { part: Some(t.0.to_string_lossy().into_owned()), stamp: (0, 0) }); take(core, &f, who, p.to_string(), t.0.clone()).await?; at.push(os::shown(&t.0)) }
             for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { arrived(core, &c.host.id, p, &to.to_string_lossy()) } json!(at) }
         _ => bail!("unknown") })
 }
@@ -148,8 +149,8 @@ async fn shell(core: &Core, f: &Shell<'_>, cmd: &str, path: String, a: &V) -> Re
         "rename" => { f.rename(&path, s(a, "to")).await?; V::Null }
         "chmod" => { f.chmod(&path, a["mode"].as_u64().context("no mode")? as u32 & 0o7777).await?; V::Null }
         "rm" => { if PROTECTED.contains(&path.trim_end_matches('/')) { bail!("This folder is protected in the app") } f.remove(&path).await?; V::Null }
-        "upload" => { let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += f.put(PathBuf::from(p), path.clone()).await? } json!(n) }
-        "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => PathBuf::from(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { let t = promise(&to, base(p), &Default::default()); f.take(p.to_string(), &t.0).await?; at.push(t.0.clone()) } json!(at) }
+        "upload" => { let mut n = 0; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { n += f.put(os::path(p), path.clone()).await? } json!(n) }
+        "download" => { let to = match s(a, "to") { "" => core.home.join("Downloads"), t => os::path(t) }; let mut at = vec![]; for p in a["files"].as_array().context("no files")?.iter().filter_map(|x| x.as_str()) { let t = promise(&to, base(p), &Default::default()); f.take(p.to_string(), &t.0).await?; at.push(os::shown(&t.0)) } json!(at) }
         _ => bail!("unknown") })
 }
 async fn remove(f: &SftpSession, p: String) -> Result<()> { let m = f.symlink_metadata(p.clone()).await.map_err(ftp)?; if m.is_dir() && !m.is_symlink() { for e in f.read_dir(p.clone()).await.map_err(ftp)? { Box::pin(remove(f, join(&p, &e.file_name()))).await? } f.remove_dir(p).await.map_err(ftp) } else { f.remove_file(p).await.map_err(ftp) } }
@@ -160,7 +161,7 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
     // A symlink stays a symlink: the file it points to gets the new content.
     if f.metadata(to.clone()).await.is_ok_and(|m| m.is_dir()) { bail!("A folder with the name {name} is already there") }
     if f.symlink_metadata(to.clone()).await.is_ok_and(|m| m.is_symlink()) && let Ok(real) = f.canonicalize(to.clone()).await { to = real.to_string() }
-    let id = key("u", who.0, who.1, &from.to_string_lossy(), &to); let stamp = (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64));
+    let id = key("u", who.0, who.1, &os::shown(&from), &to); let stamp = (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64));
     let mut r = fs::File::open(&from).await?; let (mut part, mut have) = (None, 0);
     let old = lock(&core.halves).remove(&id);
     match old {
@@ -178,9 +179,19 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
     let old = f.metadata(to.clone()).await.ok(); if !f.posix_rename(part.clone(), to.clone()).await.unwrap_or(false) { let _ = f.remove_file(to.clone()).await; if let Err(e) = f.rename(part.clone(), to.clone()).await { let e = ftp(e); if e.to_string() == "Permission denied" { let _ = f.remove_file(part).await; return Err(e) } lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) } }
     // The old owner and group come back. Only root can do this, and it goes before the mode because chown clears bits.
     if let Some(o) = &old && let Ok(mut x) = f.metadata(to.clone()).await && (x.uid, x.gid) != (o.uid, o.gid) { x.uid = o.uid; x.gid = o.gid; x.permissions = None; x.size = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to.clone(), x).await; }
-    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let mode = old.and_then(|m| m.permissions).unwrap_or(m.permissions().mode() & 0o777) & 0o7777; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o7777 | mode); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to, x).await; } }
+    { let mode = old.and_then(|m| m.permissions).unwrap_or(usual(&m)) & 0o7777; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o7777 | mode); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to, x).await; } }
     lock(&core.halves).insert(id, Half { part: None, stamp });
     progress(core, &name, true, n, m.len(), &mut t, true); Ok(1)
+}
+/// The mode a new file gets on the server.
+fn usual(m: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; m.permissions().mode() & 0o777 }
+    #[cfg(not(unix))] { let _ = m; 0o644 }
+}
+/// Mode, owner and time of a file on this computer. Windows has no mode or owner, so it gets the closest to them.
+fn facts(m: &std::fs::Metadata) -> (u32, Option<u32>, i64) {
+    #[cfg(unix)] { use std::os::unix::fs::MetadataExt; (m.mode() & 0o7777, Some(m.uid()), m.mtime()) }
+    #[cfg(not(unix))] { let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64); (if m.is_dir() { 0o755 } else if m.permissions().readonly() { 0o444 } else { 0o644 }, None, t) }
 }
 /// Only the owner may read a file that is still being written. Its real mode is set afterwards.
 async fn private(f: &SftpSession, path: &str) {
@@ -188,6 +199,7 @@ async fn private(f: &SftpSession, path: &str) {
 }
 /// A file arrives with the permissions it had, so a private key stays private and a script stays runnable.
 pub(crate) async fn keep_mode(at: &Path, mode: u32) {
+    #[cfg(not(unix))] let _ = (at, mode);
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; if mode & 0o777 != 0 { let _ = fs::set_permissions(at, std::fs::Permissions::from_mode(mode & 0o777 | 0o400)).await; } }
 }
 /// Names promised to a download that has not made its file yet.
@@ -196,7 +208,7 @@ struct Promise(PathBuf);
 impl Drop for Promise { fn drop(&mut self) { lock(&PROMISED).remove(&self.0.to_string_lossy().to_lowercase()); } }
 fn promise(d: &Path, n: &str, reserved: &std::collections::HashSet<String>) -> Promise { let mut held = lock(&PROMISED); let p = pick(d, n, |p| { let k = p.to_string_lossy().to_lowercase(); p.exists() || held.contains(&k) || reserved.contains(&k) }); held.insert(p.to_string_lossy().to_lowercase()); Promise(p) }
 pub(crate) fn free(d: &Path, n: &str) -> PathBuf { pick(d, n, |p| p.exists()) }
-fn pick(d: &Path, n: &str, taken: impl Fn(&Path) -> bool) -> PathBuf { let n = n.replace(['/', '\0'], "_"); let p = d.join(&n); if !taken(&p) { return p } let (a, b) = match n.rsplit_once('.') { Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")), _ => (n, String::new()) }; (2..).map(|i| d.join(format!("{a} {i}{b}"))).find(|p| !taken(p)).unwrap() }
+fn pick(d: &Path, n: &str, taken: impl Fn(&Path) -> bool) -> PathBuf { let n = os::file_name(n); let p = d.join(&n); if !taken(&p) { return p } let (a, b) = match n.rsplit_once('.') { Some((a, b)) if !a.is_empty() => (a.to_string(), format!(".{b}")), _ => (n, String::new()) }; (2..).map(|i| d.join(format!("{a} {i}{b}"))).find(|p| !taken(p)).unwrap() }
 /// `who` is the host and whether as root. An empty host means nothing is kept (a copy between two servers).
 async fn take(core: &Core, f: &SftpSession, who: (&str, bool), from: String, to: PathBuf) -> Result<()> {
     let m = f.metadata(from.clone()).await.map_err(ftp)?; check(core)?;
@@ -223,13 +235,32 @@ async fn take(core: &Core, f: &SftpSession, who: (&str, bool), from: String, to:
     if !who.0.is_empty() { lock(&core.halves).insert(id, Half { part: None, stamp }); } Ok(())
 }
 async fn local(core: &Core, cmd: &str, path: &str, a: &V) -> Result<V> {
-    #[cfg(unix)] use std::os::unix::fs::MetadataExt; let p = if path.is_empty() { core.home.clone() } else { PathBuf::from(path) };
+    let p = if path.is_empty() { core.home.clone() } else { os::path(path) };
+    #[cfg(windows)] if cmd == "ls" && path == "/" { return Ok(drives()) }
     Ok(match cmd {
-        "ls" => { let p = fs::canonicalize(p).await?; let mut d = fs::read_dir(&p).await?; let mut v = vec![]; while let Some(e) = d.next_entry().await? { let Ok(m) = e.metadata().await else { continue }; let dir = m.is_dir() || m.is_symlink() && fs::metadata(e.path()).await.is_ok_and(|m| m.is_dir()); v.push(json!({"name":e.file_name().to_string_lossy(),"dir":dir,"link":m.is_symlink(),"size":m.len(),"mode":m.mode() & 0o7777,"uid":m.uid(),"time":m.mtime()})) } sort(&mut v); json!({"path":p,"files":v}) }
-        "read" => { let m = fs::metadata(&p).await?; if m.len() > EDIT_LIMIT { bail!("This file is larger than 2 MB") } json!({"text":as_text(fs::read(&p).await?)?,"mode":m.mode() & 0o7777,"uid":m.uid(),"time":m.mtime()}) }
-        "write" => { if a["new"] == true && p.exists() { bail!("That name is taken") } if a["force"] != true && let (Ok(m), Some(t)) = (fs::metadata(&p).await, a["time"].as_i64()) && m.mtime() != t { return Ok(json!({"changed":true})) } fs::write(&p, s(a, "text")).await?; json!({"time":fs::metadata(&p).await?.mtime()}) }
-        "mkdir" => { fs::create_dir(p).await?; V::Null } "rename" => { // on the Mac "Notes" and "notes" are one file, so changing capitals must be let through
-            #[cfg(unix)] let same = match (std::fs::symlink_metadata(&p), std::fs::symlink_metadata(s(a, "to"))) { (Ok(x), Ok(y)) => (x.dev(), x.ino()) == (y.dev(), y.ino()), _ => false };
-            if !same && Path::new(s(a, "to")).exists() { bail!("That name is taken") } fs::rename(p, s(a, "to")).await?; V::Null }
-        _ => bail!("Use Finder for this on your Mac") })
+        "ls" => { let p = fs::canonicalize(p).await?; let p = if cfg!(windows) { os::path(&os::shown(&p)) } else { p }; let mut d = fs::read_dir(&p).await?; let mut v = vec![]; while let Some(e) = d.next_entry().await? { let Ok(m) = e.metadata().await else { continue }; let dir = m.is_dir() || m.is_symlink() && fs::metadata(e.path()).await.is_ok_and(|m| m.is_dir()); v.push(json!({"name":e.file_name().to_string_lossy(),"dir":dir,"link":m.is_symlink(),"size":m.len(),"mode":facts(&m).0,"uid":facts(&m).1,"time":facts(&m).2})) } sort(&mut v); json!({"path":os::shown(&p),"files":v}) }
+        "read" => { let m = fs::metadata(&p).await?; if m.len() > EDIT_LIMIT { bail!("This file is larger than 2 MB") } json!({"text":as_text(fs::read(&p).await?)?,"mode":facts(&m).0,"uid":facts(&m).1,"time":facts(&m).2}) }
+        "write" => { if a["new"] == true && p.exists() { bail!("That name is taken") } if a["force"] != true && let (Ok(m), Some(t)) = (fs::metadata(&p).await, a["time"].as_i64()) && facts(&m).2 != t { return Ok(json!({"changed":true})) } fs::write(&p, s(a, "text")).await?; json!({"time":facts(&fs::metadata(&p).await?).2}) }
+        "mkdir" => { fs::create_dir(p).await?; V::Null } "rename" => { let to = os::path(s(a, "to")); // on the Mac "Notes" and "notes" are one file, so changing capitals must be let through
+            #[cfg(unix)] let same = { use std::os::unix::fs::MetadataExt; match (std::fs::symlink_metadata(&p), std::fs::symlink_metadata(&to)) { (Ok(x), Ok(y)) => (x.dev(), x.ino()) == (y.dev(), y.ino()), _ => false } };
+            #[cfg(not(unix))] let same = p.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+            if !same && to.exists() { bail!("That name is taken") } fs::rename(p, to).await?; V::Null }
+        _ => bail!(if cfg!(windows) { "Use Explorer for this on your PC" } else { "Use Finder for this on your Mac" }) })
+}
+/// "/" on Windows: the drives.
+#[cfg(windows)]
+fn drives() -> V { json!({"path":"/","files":('A'..='Z').filter(|c| Path::new(&format!("{c}:\\")).exists()).map(|c| json!({"name":format!("{c}:"),"dir":true,"link":false,"size":0,"mode":0o755,"uid":null,"time":0})).collect::<Vec<_>>()}) }
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    /// A name chosen by a server never leads out of the folder a download goes to.
+    #[test] fn a_download_stays_in_its_folder() {
+        let d = std::env::temp_dir().join(format!("hatch-dl-{}", crate::nonce())); std::fs::create_dir_all(&d).unwrap();
+        for n in [r"..\..\evil.txt", "../evil.txt", r"C:\evil.txt", "a:stream", "NUL", "trailing. "] {
+            let p = free(&d, n); assert_eq!(p.parent(), Some(d.as_path()), "{n}"); std::fs::write(&p, b"x").unwrap_or_else(|e| panic!("{n} as {p:?}: {e}")); assert!(p.is_file(), "{n}");
+        }
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 6);
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

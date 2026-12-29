@@ -1,6 +1,6 @@
 //! Updates from the releases on GitHub, only when asked. Nothing is installed unless the download matches the
 //! checksum GitHub gives for it and holds a whole, newer Hatch. macOS's own curl, hdiutil and codesign do the work.
-use crate::Core;
+use crate::{Core, os::Quiet};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as V, json};
 use std::{path::{Path, PathBuf}, process::Stdio};
@@ -10,7 +10,7 @@ const REPO: &str = "harshakondreddy/Hatch-SSHClient";
 const ID: &str = "dev.harsha.sshclient";
 
 async fn out(program: &str, args: &[&str]) -> Result<String> {
-    let o = Command::new(program).args(args).stdin(Stdio::null()).output().await.with_context(|| format!("{program} did not start"))?;
+    let o = Command::new(program).args(args).stdin(Stdio::null()).quiet().output().await.with_context(|| format!("{program} did not start"))?;
     if !o.status.success() { bail!("{}", String::from_utf8_lossy(&o.stderr).trim().to_string()) }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -35,6 +35,7 @@ fn app() -> Result<PathBuf> {
 }
 /// Downloads the newest release, checks it and puts it in this app's place. Hatch then opens it once this one has quit.
 pub async fn install(core: &Core) -> Result<V> {
+    if cfg!(windows) { bail!("Hatch cannot update itself on Windows yet. Download the new installer") }
     let app = app()?; let r = latest().await?; let v = number(&r).to_string();
     if !newer(&v, env!("CARGO_PKG_VERSION")) { bail!("This is already the newest version") }
     let asset = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".dmg"))).context("That release has no download yet")?;

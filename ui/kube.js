@@ -1,3 +1,4 @@
+import {WIN, psq} from './win.js';
 // The Kubernetes screen. Clusters are kept like servers: a list, connect to the ones you need, switch between
 // them, disconnect when done. It only reads. A shell in a pod opens in a terminal tab.
 let A;
@@ -82,7 +83,9 @@ function session(page, top, draw) {
   page.innerHTML = top(bar()) + `<div id="kube"><nav class="kside" aria-label="Kinds"></nav><section class="kmain"><div class="ktop"><select class="field" id="kns" aria-label="Namespace"></select><label class="hunt">${I('search', 13)}<input id="kq" placeholder="Filter" value="${esc(s.q)}" spellcheck="false" autocapitalize="off" aria-label="Filter"></label><button class="ib" id="kr" title="Refresh" aria-label="Refresh">${I('ref', 14)}</button></div><div class="ktable" role="table"></div><div class="kfoot"></div></section></div>`;
   const side = page.querySelector('.kside'), table = page.querySelector('.ktable'), foot = page.querySelector('.kfoot');
   const here = () => view === mine && table.isConnected;
-  const flags = () => (c.context ? ` --context ${shq(c.context)}` : '') + (c.config && c.source !== 'paste' ? ` --kubeconfig ${shq(c.config)}` : '');
+  // A shell on this PC is PowerShell: its own quotes, and "~" spelled out.
+  const q = s => WIN && c.source && c.source !== 'server' ? String(s).startsWith('~/') ? `"$HOME/${s.slice(2).replace(/["`$]/g, '`$&')}"` : psq(String(s)) : shq(s);
+  const flags = () => (c.context ? ` --context ${q(c.context)}` : '') + (c.config && c.source !== 'paste' ? ` --kubeconfig ${q(c.config)}` : '');
   const drawSide = () => side.innerHTML = GROUPS.map(([g, K]) => `<h4>${g}</h4>` + K.map(k => `<button data-k="${k}" class="${k === s.kind ? 'on' : ''}"><span>${KINDS[k][0]}</span><small>${counts[k] ?? ''}</small></button>`).join('')).join('');
   const drawSpaces = () => { $('kns').innerHTML = [['', 'All namespaces'], ...spaces.map(n => [n, n]), ['?', 'Another namespace…']].map(([v, t]) => `<option value="${esc(v)}"${v === s.ns ? ' selected' : ''}>${esc(t)}</option>`).join(''); $('kns').disabled = s.kind === 'nodes' || s.kind === 'namespaces' };
   const rows = () => data.filter(r => (!s.ns || !r.ns || r.ns === s.ns) && Object.values(r).join(' ').toLowerCase().includes(s.q.toLowerCase())).sort(order(s.sort, s.dir));
@@ -119,8 +122,9 @@ function session(page, top, draw) {
     const where = `${r.ns ? `-n ${shq(r.ns)}` : ''}${flags()}`, target = s.kind === 'pods' ? shq(r.name) : `${s.kind.replace(/s$/, '')}/${shq(r.name)}`;
     // A shell and followed logs need a terminal: on the cluster's server, or on this Mac.
     const paste = c.source === 'paste', kube = paste ? text(mine) : undefined;
+    const pc = WIN && c.source && c.source !== 'server';
     if ((what === 'exec' || what === 'follow') && paste && !kube) return A.toast('Hatch does not keep pasted kubeconfigs. Edit this cluster and paste it again');
-    if (what === 'exec' || what === 'follow') { const there = c.source === 'server' || !c.source, own = paste ? ' --kubeconfig "$HATCH_KUBECONFIG"' : '', kc = there && !where.includes('--kubeconfig') ? '[ -r ~/.kube/config ] || for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do [ -r $f ] && export KUBECONFIG=${KUBECONFIG:-$f} && break; done; PATH=$PATH:/usr/local/bin:/snap/bin ' : ''; return A.connect(there ? c.host : A.LOCAL.id, {name: r.name, kube, again: true, run: 'clear; ' + kc + (what === 'exec' ? `$(command -v kubectl >/dev/null || echo k3s) kubectl exec -it ${target} ${where}${own} -- sh` : `$(command -v kubectl >/dev/null || echo k3s) kubectl logs -f --tail=100 ${target} ${where}${own}`)}) }
+    if (what === 'exec' || what === 'follow') { const there = c.source === 'server' || !c.source, own = paste ? pc ? ' --kubeconfig "$env:HATCH_KUBECONFIG"' : ' --kubeconfig "$HATCH_KUBECONFIG"' : '', kubectl = pc ? 'kubectl' : '$(command -v kubectl >/dev/null || echo k3s) kubectl', kc = there && !where.includes('--kubeconfig') ? '[ -r ~/.kube/config ] || for f in /etc/kubernetes/admin.conf /etc/rancher/k3s/k3s.yaml; do [ -r $f ] && export KUBECONFIG=${KUBECONFIG:-$f} && break; done; PATH=$PATH:/usr/local/bin:/snap/bin ' : ''; return A.connect(there ? c.host : A.LOCAL.id, {name: r.name, kube, again: true, run: 'clear; ' + kc + (what === 'exec' ? `${kubectl} exec -it ${target} ${where}${own} -- sh` : `${kubectl} logs -f --tail=100 ${target} ${where}${own}`)}) }
     const kind = s.kind, mineNow = ++looked, gone = () => !here() || kind !== s.kind || mineNow !== looked;
     let out; try { out = await A.api('kube_text', {cluster: mine, what, kind, ns: r.ns ?? '', name: r.name, config: text(mine)}) } catch (e) { return gone() || A.toast(e) }
     if (gone()) return; // left while it was loading

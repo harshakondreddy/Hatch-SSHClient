@@ -6,3 +6,6 @@ build.log
 src-tauri/gen/
 __pycache__/
 lab.log
+src-tauri/kubectl.exe
+src-tauri/kubectl-LICENSE.txt
+src-tauri/windows-ci.json

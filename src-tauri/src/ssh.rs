@@ -1,5 +1,5 @@
 //! Connections: server identity, login, jump hosts, and one shared connection per server.
-use crate::{Core, hostkeys::{self, Verdict}, lock, merge::Row, nonce, s, secrets};
+use crate::{Core, hostkeys::{self, Verdict}, lock, merge::Row, nonce, os::{self, Quiet}, s, secrets};
 use anyhow::{Context, Result, anyhow, bail};
 use russh::{client::{self, AuthResult, KeyboardInteractiveAuthResponse as Kbd}, keys::{agent::client::AgentClient, *}, *};
 use russh_sftp::client::SftpSession;
@@ -9,7 +9,7 @@ use tokio::net::TcpStream;
 
 #[derive(Clone, Debug)] pub struct Host { pub id: String, pub name: String, pub addr: String, pub port: u16, pub user: String, pub key: String, pub jump: String, pub root: bool, pub after: String, pub proxy: String, pub login: String, pub pasted: bool, pub password: String, pub env: String, pub forward: bool, pub telnet: bool, pub files: String }
 impl From<&Row> for Host { fn from(r: &Row) -> Host { let g = |k: &str| r.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
-    Host { id: g("id"), name: g("name"), addr: if g("address").is_empty() { g("name") } else { g("address") }, port: g("port").parse().unwrap_or(if g("proto") == "telnet" { 23 } else { 22 }), user: if g("user").is_empty() { std::env::var("USER").unwrap_or("root".into()) } else { g("user") }, key: g("key"), jump: g("jump"), root: !g("root").is_empty() && !["no", "false", "0"].contains(&g("root").to_lowercase().as_str()), after: g("after"), proxy: g("proxy"), login: String::new(), pasted: false, password: r.get("password").cloned().unwrap_or_default(), env: g("env"), forward: yes(&g("forward")), telnet: g("proto") == "telnet", files: g("files") } } }
+    Host { id: g("id"), name: g("name"), addr: if g("address").is_empty() { g("name") } else { g("address") }, port: g("port").parse().unwrap_or(if g("proto") == "telnet" { 23 } else { 22 }), user: if g("user").is_empty() { os::user().unwrap_or("root".into()) } else { g("user") }, key: g("key"), jump: g("jump"), root: !g("root").is_empty() && !["no", "false", "0"].contains(&g("root").to_lowercase().as_str()), after: g("after"), proxy: g("proxy"), login: String::new(), pasted: false, password: r.get("password").cloned().unwrap_or_default(), env: g("env"), forward: yes(&g("forward")), telnet: g("proto") == "telnet", files: g("files") } } }
 fn yes(v: &str) -> bool { ["yes", "true", "1"].contains(&v.trim().to_lowercase().as_str()) }
 /// A row from the list, with the login and jump host that apply to it: its own, or the ones set for every server.
 pub fn resolve(core: &Core, r: &Row) -> Host {
@@ -40,6 +40,16 @@ pub struct Conn { coming: AtomicUsize, pub no_sftp: [AtomicBool; 2], pub h: Manu
 /// When nobody uses a connection anymore, it says goodbye to the server.
 impl Drop for Conn { fn drop(&mut self) { let h = unsafe { ManuallyDrop::take(&mut self.h) }; if let Ok(rt) = tokio::runtime::Handle::try_current() { rt.spawn(async move { let _ = h.disconnect(Disconnect::ByApplication, "", "").await; }); } } }
 pub struct Handler { core: Weak<Core>, host: Host, forwards: Forwards, why: Arc<Mutex<Option<String>>>, asking: Arc<std::sync::atomic::AtomicBool> }
+
+/// The line to this computer's ssh-agent.
+#[cfg(unix)]
+async fn agent_line() -> std::io::Result<tokio::net::UnixStream> { match std::env::var("SSH_AUTH_SOCK") { Ok(p) => tokio::net::UnixStream::connect(p).await, Err(_) => Err(std::io::ErrorKind::NotFound.into()) } }
+#[cfg(windows)]
+async fn agent_line() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    let pipe = os::agent_pipe(); let mut tries = 0;
+    // All of the pipe's places can be taken for a moment (231).
+    loop { match tokio::net::windows::named_pipe::ClientOptions::new().open(&pipe) { Err(e) if e.raw_os_error() == Some(231) && tries < 20 => { tries += 1; tokio::time::sleep(Duration::from_millis(50)).await } r => return r } }
+}
 
 fn known_path(c: &Core) -> PathBuf { c.home.join(".ssh/known_hosts") }
 /// known_hosts as text. A stray byte must not make the whole file look empty.
@@ -74,8 +84,7 @@ impl client::Handler for Handler {
     }
     // Agent forwarding: only for a server it is switched on for.
     async fn server_channel_open_agent_forward(&mut self, ch: Channel<client::Msg>, reply: client::ChannelOpenHandle, _: &mut client::Session) -> Result<()> {
-        #[cfg(unix)]
-        if self.host.forward && let Ok(path) = std::env::var("SSH_AUTH_SOCK") && let Ok(mut agent) = tokio::net::UnixStream::connect(path).await {
+        if self.host.forward && let Ok(mut agent) = agent_line().await {
             reply.accept().await; tokio::spawn(async move { let _ = tokio::io::copy_bidirectional(&mut ch.into_stream(), &mut agent).await; }); return Ok(())
         }
         reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await; Ok(())
@@ -88,7 +97,7 @@ impl client::Handler for Handler {
 }
 
 fn plain(e: anyhow::Error, h: &Host) -> anyhow::Error { let t = format!("{e:#}"); let l = t.to_lowercase();
-    if l.contains("refused") && l.contains("connection") { anyhow!("{} refused the connection on port {}", h.addr, h.port) } else if l.contains("lookup") || l.contains("nodename") || l.contains("name or service") || l.contains("no address") { anyhow!("Cannot find a server called {}", h.addr) } else if l.contains("no route") || l.contains("unreachable") { anyhow!("Cannot reach {}. Check your network or VPN", h.addr) } else if l.contains("no common") { anyhow!("{} only offers old encryption this app does not use. {t}", h.name) } else { e } }
+    if l.contains("refused") && l.contains("connection") { anyhow!("{} refused the connection on port {}", h.addr, h.port) } else if l.contains("lookup") || l.contains("nodename") || l.contains("no such host") || l.contains("name or service") || l.contains("no address") { anyhow!("Cannot find a server called {}", h.addr) } else if l.contains("no route") || l.contains("unreachable") { anyhow!("Cannot reach {}. Check your network or VPN", h.addr) } else if l.contains("no common") { anyhow!("{} only offers old encryption this app does not use. {t}", h.name) } else { e } }
 
 pub(crate) fn same(a: &Host, b: &Host) -> bool { a.addr == b.addr && a.port == b.port && a.user == b.user && a.key == b.key && a.jump == b.jump && a.proxy == b.proxy && a.login == b.login && a.pasted == b.pasted && a.forward == b.forward && a.files == b.files && a.root == b.root && (a.password.is_empty() || a.password == b.password) }
 /// The shared connection to a server. Opens it when there is none.
@@ -183,7 +192,7 @@ pub(crate) async fn through(core: &Arc<Core>, host: &Host, depth: u8) -> Result<
     let mut via = None; for (i, j) in host.jump.split(',').map(str::trim).filter(|x| !x.is_empty()).enumerate() { let mut j = jump(core, j)?; if i > 0 || j.id == host.id { bail!("Use one jump host here. For a chain, set a jump host on the jump host itself") } j.after.clear(); via = Some(if j.id.starts_with("jump-") { Box::pin(connect(core, &j, depth + 1)).await? } else { let s = core.conns.lock().await.entry(j.id.clone()).or_default().clone(); let mut s = s.lock().await; match &*s { Some(c) if !c.h.is_closed() && same(&c.host, &j) => c.clone(), _ => { let c = Box::pin(connect(core, &j, depth + 1)).await?; *s = Some(c.clone()); watch(core.clone(), Arc::downgrade(&c)); c } } }) }
     via.context("The jump host is empty")
 }
-fn expand(core: &Core, p: &str) -> PathBuf { p.strip_prefix("~/").map(|r| core.home.join(r)).unwrap_or(p.into()) }
+fn expand(core: &Core, p: &str) -> PathBuf { p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\").filter(|_| cfg!(windows))).map(|r| core.home.join(r)).unwrap_or_else(|| os::path(p)) }
 async fn key(core: &Core, host: &Host, name: &str, text: String, slot: String, asked: bool) -> Result<Option<PrivateKey>> {
     let mut pass: Option<String> = None; let mut tries = 0;
     loop {
@@ -206,7 +215,7 @@ async fn login(core: &Core, h: &mut client::Handle<Handler>, host: &Host) -> Res
         let hash = h.best_supported_rsa_hash().await?.flatten(); let mut files = vec![]; if host.pasted { files.push((PathBuf::new(), true)) } else if !host.key.is_empty() { files.push((expand(core, &host.key), true)) }
         // A server given a password logs in with it, without trying keys first.
         if host.key.is_empty() && !host.pasted && host.password.is_empty() {
-            if let Ok(mut a) = AgentClient::connect_env().await { for i in a.request_identities().await.unwrap_or_default().into_iter().take(4) { let k = i.public_key().into_owned(); let hh = if matches!(k.algorithm(), Algorithm::Rsa { .. }) { hash } else { None }; if let Ok(r) = h.authenticate_publickey_with(u.clone(), k, hh, &mut a).await { match r { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, partial_success } => { left = remaining_methods; if partial_success { break } } } } } }
+            if let Ok(line) = agent_line().await { let mut a = AgentClient::connect(line); for i in a.request_identities().await.unwrap_or_default().into_iter().take(4) { let k = i.public_key().into_owned(); let hh = if matches!(k.algorithm(), Algorithm::Rsa { .. }) { hash } else { None }; if let Ok(r) = h.authenticate_publickey_with(u.clone(), k, hh, &mut a).await { match r { AuthResult::Success => return Ok(None), AuthResult::Failure { remaining_methods, partial_success } => { left = remaining_methods; if partial_success { break } } } } } }
             for n in ["id_ed25519", "id_ecdsa", "id_rsa"] { let p = core.home.join(".ssh").join(n); if p.exists() { files.push((p, false)) } }
         }
         for (p, asked) in files { if !has(&left, MethodKind::PublicKey) || h.is_closed() { break }
@@ -325,14 +334,14 @@ pub async fn many(core: &Arc<Core>, a: &V) -> Result<V> {
 pub fn import(core: &Core) -> Result<V> {
     fn names(p: &std::path::Path, home: &std::path::Path, out: &mut Vec<String>, depth: u8) { let Ok(t) = std::fs::read_to_string(p) else { return };
         for l in t.lines() { let l = l.trim().replace('=', " "); let mut w = l.split_whitespace(); match w.next().map(|x| x.to_lowercase()).as_deref() { Some("host") => out.extend(w.take_while(|x| !x.starts_with('#')).map(|x| x.trim_matches('"').to_string()).filter(|x| !x.contains(['*', '?', '!']))),
-            Some("include") if depth < 4 => for i in w.take_while(|x| !x.starts_with('#')) { let i = i.trim_matches('"'); let full = i.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| if i.starts_with('/') { i.into() } else { home.join(".ssh").join(i) }); match (full.file_name().and_then(|f| f.to_str()).filter(|f| f.contains('*')), full.parent()) { (Some(pat), Some(d)) => { let (a, b) = pat.split_once('*').unwrap(); let mut v: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|e| e.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with(a) && f.ends_with(b))).collect(); v.sort(); for f in v { names(&f, home, out, depth + 1) } } _ => names(&full, home, out, depth + 1) } }, _ => {} } } }
+            Some("include") if depth < 4 => for i in w.take_while(|x| !x.starts_with('#')) { let i = i.trim_matches('"'); let full = i.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| if i.starts_with('/') || std::path::Path::new(i).is_absolute() { i.into() } else { home.join(".ssh").join(i) }); match (full.file_name().and_then(|f| f.to_str()).filter(|f| f.contains('*')), full.parent()) { (Some(pat), Some(d)) => { let (a, b) = pat.split_once('*').unwrap(); let mut v: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|e| e.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with(a) && f.ends_with(b))).collect(); v.sort(); for f in v { names(&f, home, out, depth + 1) } } _ => names(&full, home, out, depth + 1) } }, _ => {} } } }
     let cfg = core.home.join(".ssh/config"); let mut all = vec![]; names(&cfg, &core.home, &mut all, 0); let mut seen = std::collections::HashSet::new(); all.retain(|n| seen.insert(n.clone())); let mut rows = vec![];
     // What ssh says with no config at all: those keys and that user are its own defaults, not something chosen.
-    let plain = std::process::Command::new("ssh").args(["-F", "/dev/null", "-G", "--", "x"]).output()?; let plain = String::from_utf8_lossy(&plain.stdout).into_owned();
+    let plain = std::process::Command::new("ssh").args(["-F", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-G", "--", "x"]).quiet().output()?; let plain = String::from_utf8_lossy(&plain.stdout).into_owned();
     let usual: Vec<&str> = plain.lines().filter_map(|l| l.strip_prefix("identityfile ")).collect(); let me = plain.lines().find_map(|l| l.strip_prefix("user ")).unwrap_or("");
-    for n in all.iter().take(500) { let o = std::process::Command::new("ssh").arg("-F").arg(&cfg).args(["-G", "--", n]).output()?; let o = String::from_utf8_lossy(&o.stdout).into_owned(); let g = |k: &str| o.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix(' ')).unwrap_or("").to_string(); let host = g("hostname"); if host.is_empty() { continue }
+    for n in all.iter().take(500) { let o = std::process::Command::new("ssh").arg("-F").arg(&cfg).args(["-G", "--", n]).quiet().output()?; let o = String::from_utf8_lossy(&o.stdout).into_owned(); let g = |k: &str| o.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix(' ')).unwrap_or("").to_string(); let host = g("hostname"); if host.is_empty() { continue }
         let user = g("user"); let user = if user == me { String::new() } else { user };
-        let file = o.lines().filter_map(|l| l.strip_prefix("identityfile ")).find(|p| !usual.contains(p)).unwrap_or("").replace("%h", &host).replace("%r", &g("user")).replace("%n", n).replace("%p", &g("port")).replace("%d", &core.home.to_string_lossy()); let through = { let c = g("proxycommand"); let w: Vec<&str> = c.split_whitespace().collect(); if w.first().is_some_and(|p| p.ends_with("ssh")) && w.contains(&"-W") { w.last().filter(|h| !h.starts_with('-') && !h.contains('%') && w.len() > 3 && w[w.len() - 2] != "-W").map(|h| h.to_string()) } else { None } };
+        let file = o.lines().filter_map(|l| l.strip_prefix("identityfile ")).find(|p| !usual.contains(p)).unwrap_or("").replace("%h", &host).replace("%r", &g("user")).replace("%n", n).replace("%p", &g("port")).replace("%d", &core.home.to_string_lossy()); let through = { let c = g("proxycommand"); let w: Vec<&str> = c.split_whitespace().collect(); if w.first().is_some_and(|p| p.ends_with("ssh") || p.ends_with("ssh.exe")) && w.contains(&"-W") { w.last().filter(|h| !h.starts_with('-') && !h.contains('%') && w.len() > 3 && w[w.len() - 2] != "-W").map(|h| h.to_string()) } else { None } };
         let jump = g("proxyjump");
         let jump = match through { Some(h) if jump.is_empty() || jump == "none" => h, _ => jump };
         rows.push(json!({"name":n,"address":host,"port":g("port"),"user":user,"key":file,"jump":if jump == "none" { String::new() } else { jump }})) }

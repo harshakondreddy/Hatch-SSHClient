@@ -66,7 +66,7 @@ fn write(p: &Path, book: &Book) -> Result<()> {
         for (r, id) in s.order.iter().filter(|i| s.rows.contains_key(*i)).enumerate() { for (c, h) in s.head.iter().enumerate() { if let Some(v) = s.rows[id].get(h).filter(|v| !v.is_empty()) { ws.write_string_with_format(r as u32 + 1, c as u16, v, &plain)?; } } }
         ws.set_freeze_panes(1, 0)?;
     }
-    w.save(&tmp)?; load(&tmp)?; fs::File::open(&tmp)?.sync_all()?;
+    w.save(&tmp)?; load(&tmp)?; fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?; // Windows syncs only a file opened for writing
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?; }
     if p.exists() { fs::copy(p, p.with_extension("backup.xlsx"))?; }
     fs::rename(tmp, p)?; Ok(())
