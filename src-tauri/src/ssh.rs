@@ -36,7 +36,11 @@ pub async fn keep_login(a: &V) -> Result<V> {
 }
 
 pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
-pub struct Conn { coming: AtomicUsize, pub no_sftp: [AtomicBool; 2], pub h: ManuallyDrop<client::Handle<Handler>>, pub host: Host, pub sudo: Mutex<Option<String>>, pub sftp: tokio::sync::Mutex<[Option<Arc<SftpSession>>; 2]>, pub forwards: Forwards, pub bash: bool, _via: Option<Arc<Conn>> }
+pub struct Conn { coming: AtomicUsize, below: AtomicUsize, _held: Option<Below>, pub no_sftp: [AtomicBool; 2], pub h: ManuallyDrop<client::Handle<Handler>>, pub host: Host, pub sudo: Mutex<Option<String>>, pub sftp: tokio::sync::Mutex<[Option<Arc<SftpSession>>; 2]>, pub forwards: Forwards, pub bash: bool, _via: Option<Arc<Conn>> }
+/// A connection going through a jump host, from the moment it starts: the jump host is not closed under it.
+pub(crate) struct Below(Arc<Conn>);
+impl Below { pub(crate) fn new(via: &Arc<Conn>) -> Below { via.below.fetch_add(1, Ordering::SeqCst); Below(via.clone()) } }
+impl Drop for Below { fn drop(&mut self) { self.0.below.fetch_sub(1, Ordering::SeqCst); } }
 /// When nobody uses a connection anymore, it says goodbye to the server.
 impl Drop for Conn { fn drop(&mut self) { let h = unsafe { ManuallyDrop::take(&mut self.h) }; if let Ok(rt) = tokio::runtime::Handle::try_current() { rt.spawn(async move { let _ = h.disconnect(Disconnect::ByApplication, "", "").await; }); } } }
 pub struct Handler { core: Weak<Core>, host: Host, forwards: Forwards, why: Arc<Mutex<Option<String>>>, asking: Arc<std::sync::atomic::AtomicBool> }
@@ -121,9 +125,9 @@ pub fn hold(c: &Arc<Conn>) -> Seat { c.coming.fetch_add(1, Ordering::SeqCst); Se
 /// Closes the connection when no terminal, file session or tunnel uses it, then the jump hosts nobody goes through anymore.
 pub async fn release(core: &Core, id: &str) {
     let mut used: std::collections::HashSet<String> = { let p = lock(&core.panes); p.values().map(|p| p.host.clone()).collect() }; used.extend(core.tunnels.lock().await.values().map(|t| t.host.clone())); used.extend(lock(&core.kube).values().map(|c| c.host.id.clone()));
-    if !used.contains(id) { let slot = core.conns.lock().await.get(id).cloned(); if let Some(s) = slot && let Ok(mut s) = s.try_lock() && s.as_ref().is_some_and(|c| !carries(core, c) && c.coming.load(Ordering::SeqCst) == 0) && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; } }
+    if !used.contains(id) { let slot = core.conns.lock().await.get(id).cloned(); if let Some(s) = slot && let Ok(mut s) = s.try_lock() && s.as_ref().is_some_and(|c| !carries(core, c) && c.coming.load(Ordering::SeqCst) == 0 && c.below.load(Ordering::SeqCst) == 0) && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; } }
     for _ in 0..6 { let all: Vec<_> = core.conns.lock().await.iter().filter(|(i, _)| !used.contains(*i)).map(|(_, s)| s.clone()).collect(); let mut idle = 0;
-        for s in all { if let Ok(mut s) = s.try_lock() && let Some(c) = &*s { idle += 1; if !carries(core, c) && Arc::strong_count(c) == 1 && c.coming.load(Ordering::SeqCst) == 0 && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; idle -= 1 } } }
+        for s in all { if let Ok(mut s) = s.try_lock() && let Some(c) = &*s { idle += 1; if !carries(core, c) && Arc::strong_count(c) == 1 && c.coming.load(Ordering::SeqCst) == 0 && c.below.load(Ordering::SeqCst) == 0 && let Some(c) = s.take() { let _ = c.h.disconnect(Disconnect::ByApplication, "", "").await; idle -= 1 } } }
         if idle == 0 { return } tokio::time::sleep(Duration::from_millis(150)).await }
 }
 /// Does another open connection go through this one?
@@ -169,17 +173,18 @@ async fn connect(core: &Arc<Core>, host: &Host, depth: u8) -> Result<Arc<Conn>> 
     let text = known_text(core)?; let mut pref = Preferred::DEFAULT.clone(); pref.key = hostkeys::prefer(&text, &host.addr, host.port, pref.key.to_vec()).into();
     let cfg = Arc::new(client::Config { nodelay: true, preferred: pref, keepalive_interval: Some(Duration::from_secs(20)), keepalive_max: 6, ..Default::default() });
     let (forwards, why): (Forwards, Arc<Mutex<Option<String>>>) = Default::default(); let hd = Handler { core: Arc::downgrade(core), host: host.clone(), forwards: forwards.clone(), why: why.clone(), asking: Default::default() }; let asking = hd.asking.clone();
+    let mut held = None;
     let (r, via) = if host.jump.is_empty() {
         let tcp = tokio::time::timeout(Duration::from_secs(12), dial(host)).await.map_err(|_| anyhow!("{} did not answer in 12 seconds", host.addr))?.map_err(|e| plain(e, host))?; let _ = tcp.set_nodelay(true);
         (patient(&host.addr, asking, client::connect_stream(cfg, tcp, hd)).await?, None)
     } else {
-        let v = through(core, host, depth).await?; let ch = tokio::time::timeout(Duration::from_secs(15), v.h.channel_open_direct_tcpip(host.addr.clone(), host.port as u32, "127.0.0.1", 0)).await.map_err(|_| anyhow!("{} did not answer through {}", host.addr, v.host.name))?.map_err(|e| anyhow!("{} could not reach {}: {e}", v.host.name, host.addr))?;
+        let v = through(core, host, depth).await?; held = Some(Below::new(&v)); let ch = tokio::time::timeout(Duration::from_secs(15), v.h.channel_open_direct_tcpip(host.addr.clone(), host.port as u32, "127.0.0.1", 0)).await.map_err(|_| anyhow!("{} did not answer through {}", host.addr, v.host.name))?.map_err(|e| anyhow!("{} could not reach {}: {e}", v.host.name, host.addr))?;
         (patient(&host.addr, asking, client::connect_stream(cfg, ch.into_stream(), hd)).await?, Some(v))
     };
     let mut h = r.map_err(|e| match lock(&why).take() { Some(w) => anyhow!(w), None => plain(e, host) })?;
     let pw = login(core, &mut h, host).await?; if let Some(p) = &pw { lock(&core.typed).insert(host.id.clone(), p.clone()); }
     let bash = tokio::time::timeout(Duration::from_secs(4), exec(&h, "echo \"SC:$SHELL\"")).await.ok().and_then(|r| r.ok()).is_some_and(|(o, _)| o.lines().any(|l| l.starts_with("SC:") && l.ends_with("/bash")));
-    Ok(Arc::new(Conn { coming: Default::default(), no_sftp: Default::default(), h: ManuallyDrop::new(h), host: host.clone(), sudo: Mutex::new(pw), sftp: Default::default(), forwards, bash, _via: via }))
+    Ok(Arc::new(Conn { coming: Default::default(), below: Default::default(), _held: held, no_sftp: Default::default(), h: ManuallyDrop::new(h), host: host.clone(), sudo: Mutex::new(pw), sftp: Default::default(), forwards, bash, _via: via }))
 }
 
 /// Waits 20 seconds for the SSH greeting; time spent on the question about a new key does not count.

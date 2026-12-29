@@ -80,6 +80,38 @@ jobs:
           path: shots/
           if-no-files-found: ignore
 
+  # The SSH side against real OpenSSH servers (the sshd that comes with Git for Windows).
+  windows-ssh:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      PYTHONUTF8: "1"
+      SHOTS: ${{ github.workspace }}\shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test build of the core
+        run: cargo build --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: Keys, files, jump hosts, tunnels, proxy, agent, telnet and logs
+        run: |
+          pip install playwright==1.63.0
+          python -m playwright install chromium
+          python tests/windows_sshd.py
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-ssh
+          path: shots/
+          if-no-files-found: ignore
+
   linux:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04   # the release tests/vm.sh uses; 26.04 has a different sudo
