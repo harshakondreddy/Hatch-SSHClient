@@ -33,7 +33,17 @@ With Rust (MSVC) and Node installed, in the repository:
 
 ## Tests
 
-`cargo test --no-default-features --features dev` (in `src-tauri`), `python tests/windows.py` (the window and core against PowerShell, ssh-agent and an SSH server inside the test) and `python tests/windows_app.py <Hatch.exe>` (the installed app). The workflow runs all three. `tests/windows.py` sets the `ssh-agent` service to manual, starts it and empties it, so run it on a throwaway machine.
+`.github/workflows/windows.yml` runs all of these on every push:
+
+| Test | What it covers |
+| --- | --- |
+| `cargo test --no-default-features --features dev` (in `src-tauri`) | The Rust core |
+| `python tests/windows.py` | The window and core against PowerShell (7, and 5.1 with `PS51=1`), local files, keys, the clipboard, and an SSH server inside the test |
+| `python tests/windows_sshd.py` | Against real OpenSSH servers: keys, SFTP, SCP, jump hosts, tunnels, SOCKS, agent forwarding, run on many, telnet, session logs, `~/.ssh/config`, a lost connection. Needs MSYS2 with `openssh`. Also runs on Linux |
+| `python tests/windows_every.py` | Presses the controls on every screen and fails on a script error or an unnamed control |
+| `python tests/windows_app.py <Hatch.exe>` | The installed app |
+
+The Python tests need the test build (`cargo build --no-default-features --features dev`). `windows.py` and `windows_sshd.py` set the `ssh-agent` service to manual, start it and empty it, so run them on a throwaway machine.
 
 ## Still to check on a real PC
 
@@ -44,4 +54,5 @@ With Rust (MSVC) and Node installed, in the repository:
 - WSL, Pageant, hardware keys, a corporate proxy
 - Sleep and wake, "keep awake", VPN changes
 - A real cluster with its login plugin (`kubelogin`, `aws`), a pod shell and followed logs
-- A PowerShell profile with a custom prompt (Oh My Posh, Starship)
+- A PowerShell profile with a custom prompt (Oh My Posh, Starship): following the folder and startup commands rely on the prompt
+- Long lines and scrollback after making the window narrower and wider

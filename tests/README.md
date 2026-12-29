@@ -32,7 +32,7 @@ A failure on a busy machine can be a timeout: run that file again alone before c
 
 ## Windows
 
-`windows.py` and `windows_app.py` run on Windows only, in `.github/workflows/windows.yml`; see [docs/WINDOWS.md](../docs/WINDOWS.md).
+`windows.py` and `windows_app.py` run on Windows only; `windows_sshd.py` and `windows_every.py` also run on Linux. All four run in `.github/workflows/windows.yml`; see [docs/WINDOWS.md](../docs/WINDOWS.md).
 
 ## What each file checks
 
