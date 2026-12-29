@@ -58,3 +58,19 @@ The Python tests need the test build (`cargo build --no-default-features --featu
 - A real cluster with its login plugin (`kubelogin`, `aws`), a pod shell and followed logs
 - A PowerShell profile with a custom prompt (Oh My Posh, Starship): following the folder and startup commands rely on the prompt
 - Long lines and scrollback after making the window narrower and wider
+
+## Trying it by hand on a cloud Windows desktop
+
+`.github/workflows/remote-desktop.yml` starts a Windows machine on GitHub with the latest build installed, and lets you in over your own Tailscale network. Nothing is opened to the internet.
+
+GitHub shows the "Run workflow" button only for workflows that are on the default branch, so this works once the file is on `main`.
+
+1. Make a free account at tailscale.com and install the Tailscale app on your iPhone.
+2. In Tailscale's admin console, under Settings > Keys, create an auth key: ephemeral on, reusable off.
+3. In the GitHub repository, Settings > Secrets and variables > Actions, add `TS_AUTHKEY` (that key) and `RDP_PASSWORD` (14 characters or more, with upper case, lower case, a digit and a sign). Type them there only, never in a chat or a file.
+4. Actions > "Windows remote desktop (manual)" > Run workflow. Choose the branch and the minutes (60 by default).
+5. In the Windows App on the iPhone, with Tailscale on, add a PC named `hatch-windows`, user `runneradmin`, and your password.
+6. To end it early, make a folder named `STOP` on the desktop, or cancel the run.
+
+A one-off auth key works once: make a new one for the next run.
+
