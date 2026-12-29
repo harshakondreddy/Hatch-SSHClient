@@ -143,6 +143,7 @@ def title(hw):
     buf = ctypes.create_unicode_buffer(300); u.GetWindowTextW(hw, buf, 300); return buf.value
 
 try:
+  subprocess.run(['powershell.exe', '-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()']); time.sleep(2)
   if os.environ.get('SETUP'): as_downloaded(os.environ['SETUP'])
   with sync_playwright() as p:
     app, b, g, h = launch(p)
@@ -173,7 +174,7 @@ try:
 
     # The shortcuts, pressed for real.
     front(h); chord('ctrl', 'shift', 'b'); ok('Ctrl+Shift+B opens the files', until(lambda: g.is_visible('#files'), 10))
-    time.sleep(1.5); shot('files-panel')
+    time.sleep(8); bar = g.inner_text('#st'); ok('the bottom bar shows no broken figures', 'NaN' not in bar, bar); shot('files-panel')
     g.fill('#pi', posix(srv)); g.press('#pi', 'Enter'); time.sleep(1.5)
     front(h); chord('ctrl', 'shift', 'k'); ok('Ctrl+Shift+K opens the palette', until(lambda: g.evaluate("()=>document.activeElement?.tagName==='INPUT'"), 10)); shot('palette'); chord('esc')
     real_click('.pane.on .tt'); chord('ctrl', 'shift', 'f'); ok('Ctrl+Shift+F opens find', until(lambda: g.is_visible('.pane.on .fb input'), 10)); shot('find'); chord('esc')
@@ -251,6 +252,7 @@ finally:
     sshd.kill()
     try: video.communicate(b'q', timeout=60)
     except Exception: video.kill()
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-i', str(out / 'run.mp4'), '-vf', 'fps=1/20', str(out / 'video-%02d.png')])
     for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
         try:
             with winreg.OpenKey(hive, POLICY, 0, winreg.KEY_SET_VALUE) as k: winreg.DeleteValue(k, pathlib.Path(exe).name)

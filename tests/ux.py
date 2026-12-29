@@ -81,6 +81,8 @@ def forms():
 
 def keyboard():
     reset(); i = connect('box')
+    # A server that does not report everything the Linux way (MSYS, an old kernel, a Mac) must not fill the bar with NaN.
+    time.sleep(8); bar = g.inner_text('#st'); ok('the bottom bar shows no broken figures', 'NaN' not in bar and 'undefined' not in bar, bar)
     for name, keys in (('the palette', 'Control+Shift+K' if WIN else 'Meta+k'), ('find', 'Control+Shift+F' if WIN else 'Meta+f')):
         g.click('.pane .tt'); g.keyboard.press(keys); time.sleep(.3)
         inside = g.evaluate("()=>document.activeElement?.tagName==='INPUT'")

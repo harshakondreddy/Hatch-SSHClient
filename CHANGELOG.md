@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The bottom bar no longer shows `NaN%` memory or `NaN B/s` for a server that does not report them the Linux way. On Windows the default terminal font is named for what it is, Cascadia Mono.
 - Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.
 - Fixed, on the Mac too: running a command on a jump host and a server behind it at once could end the second with "Disconnected".
 - Fixed, on the Mac too: unusual output from a server could make a session log use more and more memory.
