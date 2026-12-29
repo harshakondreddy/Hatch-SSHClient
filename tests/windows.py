@@ -177,8 +177,9 @@ try:
     g.keyboard.press('Control+Shift+W'); until(lambda: panes() == 0)
     # A setting that runs commands in every new terminal here, and closing a terminal that is busy.
     call('save', {'sheet': 'Settings', 'rows': [{'id': 'startMac', 'value': 'echo ("started" + "-up")'}]})
+    g.reload(); g.wait_for_function('window.ui'); time.sleep(.5)   # the window holds the settings, and saves what it holds
     conn_local = lambda: g.evaluate("()=>ui.connect('local').id")
-    busy = conn_local(); ok('commands set to run at start do run', see('PS ') and see('started-up'))
+    busy = conn_local(); ok('commands set to run at start do run', see('PS ') and see('started-up'), call('init')['Settings'])
     ent('ping -n 300 127.0.0.77'); pings = lambda: ps("(Get-CimInstance Win32_Process -Filter \"Name='PING.EXE'\" | Where-Object CommandLine -like '*127.0.0.77*' | Measure-Object).Count")
     ok('a long command runs', until(lambda: pings() == '1'), pings())
     call('close', {'id': busy}); ok('closing its terminal ends the command too, with nothing left behind', until(lambda: pings() == '0', 15), pings())
