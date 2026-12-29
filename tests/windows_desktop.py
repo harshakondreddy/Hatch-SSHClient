@@ -125,8 +125,15 @@ def as_downloaded(setup):
     with open(str(marked) + ':Zone.Identifier', 'w') as f: f.write('[ZoneTransfer]\r\nZoneId=3\r\n')
     subprocess.Popen(['explorer.exe', str(marked)]); time.sleep(10); shot('downloaded-installer-warning')
     note('after opening a downloaded installer, the front window is', repr(title(u.GetForegroundWindow())))
-    chord('esc'); time.sleep(1); subprocess.run(['taskkill', '/F', '/IM', marked.name], capture_output=True)
-    subprocess.run(['taskkill', '/F', '/IM', 'smartscreen.exe'], capture_output=True)
+    # "Don't run", pressed: the warning stays on top of everything until someone answers it.
+    from pywinauto import Desktop
+    pressed = False
+    for w in Desktop(backend='uia').windows():
+        for button in (w.descendants(control_type='Button') if w.is_visible() else []):
+            if button.window_text() == "Don't run": button.click_input(); pressed = True; break
+        if pressed: break
+    if not pressed: click(SW // 2 + (660 - 550) * SW // 1100, int(404 * SW / 1100))   # where the button sits, in the middle of the screen
+    time.sleep(3); shot('after-dont-run'); note('the warning was closed with', 'its button' if pressed else 'a click where the button is')
 
 def title(hw):
     buf = ctypes.create_unicode_buffer(300); u.GetWindowTextW(hw, buf, 300); return buf.value
