@@ -4,7 +4,7 @@ A compact SSH client for the Mac, written in Rust with a plain JavaScript interf
 
 [**Download the latest .dmg**](https://github.com/harshakondreddy/Hatch-SSHClient/releases/latest)
 
-For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Intel Macs, Windows or Linux. Formerly called SSHClient; the code and data folder keep that name.
+For Apple Silicon Macs (M1 or newer), macOS 13 or later. It does not run on Intel Macs or Linux. A first Windows build, not yet part of the releases, is described in [docs/WINDOWS.md](docs/WINDOWS.md). Formerly called SSHClient; the code and data folder keep that name.
 
 ![A terminal with the file list of the same server beside it](docs/screenshots/terminal-and-files.png)
 

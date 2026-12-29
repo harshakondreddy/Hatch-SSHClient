@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.
+
 ## 0.4.6
 
 - With many tabs, a terminal dragged out of a split onto the right of the top bar becomes its own tab. It could go into a tab that was scrolled out of sight.

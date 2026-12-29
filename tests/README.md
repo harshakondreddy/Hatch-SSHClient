@@ -30,6 +30,10 @@ Each file prints `ok` or `FAIL` for every check and ends with `N checks, M faile
 
 A failure on a busy machine can be a timeout: run that file again alone before changing code. On an 8 GB Mac, run one VM at a time.
 
+## Windows
+
+`windows.py` and `windows_app.py` run on Windows only, in `.github/workflows/windows.yml`; see [docs/WINDOWS.md](../docs/WINDOWS.md).
+
 ## What each file checks
 
 | File | Checks | Covers |

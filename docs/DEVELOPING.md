@@ -75,6 +75,8 @@ What a browser test cannot show is checked by hand on the Mac: dropping files fr
 - bash servers send OSC 7 before each prompt; following folders, startup commands and hiding the welcome text depend on it.
 - kubectl on a server runs inside the user's login shell, so that `KUBECONFIG`, proxy settings and aliases apply; markers cut what startup files print.
 
+What differs on Windows is in `src-tauri/src/os.rs`, `ui/win.js`, `src-tauri/tauri.windows.conf.json` and a few `cfg(windows)` blocks ([WINDOWS.md](WINDOWS.md)).
+
 ## 8. Design rules
 
 - Compact, light on memory, simple. No cloud, no accounts. Apple look: glass where chosen, system colors, capsule buttons. Pure black in dark mode, pure white in light mode by default.
