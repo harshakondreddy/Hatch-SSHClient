@@ -73,18 +73,23 @@ def flood():
 
 def many_files():
     src = home / 'small'; (src / 'sub').mkdir(parents=True); want = {}
-    for n in range(2000): p = src / ('sub' if n % 2 else '.') / f'f{n}'; p.write_bytes(f'file {n}\n'.encode() * (n % 20)); want[str(p.relative_to(src))] = p.read_bytes()
+    count = 500 if WIN else 2000   # the Windows test server is many times slower per file
+    for n in range(count): p = src / ('sub' if n % 2 else '.') / f'f{n}'; p.write_bytes(f'file {n}\n'.encode() * (n % 20)); want[str(p.relative_to(src))] = p.read_bytes()
     for h in ('box', 'scp'):
         fid = files(h); to = srv / 'a' / f'small-{h}'; to.mkdir(); t = time.time()
         call('upload', {'id': fid, 'path': P(to), 'files': [d['home'] + '/small'], 'job': 31})
-        print(f'   {h}: 2000 files up {time.time()-t:.1f}s'); t = time.time()
+        print(f'   {h}: {count} files up {time.time()-t:.1f}s'); t = time.time()
         have = {str(p.relative_to(to / 'small')): p.read_bytes() for p in (to / 'small').rglob('*') if p.is_file()}
-        ok(f'{h}: 2000 small files go up whole', have == want, (len(have), len(want)))
+        ok(f'{h}: {count} small files go up whole', have == want, (len(have), len(want)))
         call('download', {'id': fid, 'files': [P(to / 'small')], 'to': d['home'] + f'/back-{h}', 'job': 32}); print(f'   {h}: down {time.time()-t:.1f}s')
         back = home / f'back-{h}' / 'small'; have = {str(p.relative_to(back)): p.read_bytes() for p in back.rglob('*') if p.is_file()}
         ok(f'{h}: and come back the same', have == want, (len(have), len(want)))
-        ok(f'{h}: the list shows a folder of 1000', len(call('ls', {'id': fid, 'path': P(to / 'small/sub')})['files']) == 1000)
+        ok(f'{h}: the list shows a folder of {count // 2}', len(call('ls', {'id': fid, 'path': P(to / 'small/sub')})['files']) == count // 2)
         call('close', {'id': fid})
+    # The same files with OpenSSH's own client, to tell what the test server costs from what Hatch costs.
+    to = srv / 'a/own'; to.mkdir(); (T / 'batch').write_text(f'put -r {posix(src)} {posix(to)}/small\n', newline='\n'); t = time.time()
+    r = run(tool('sftp') if WIN else 'sftp', '-q', '-b', posix(T / 'batch'), '-P', str(A), '-i', posix(home / '.ssh/plain'), '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', f'{USER}@127.0.0.1')
+    print(f"   OpenSSH's sftp: {count} files up {time.time()-t:.1f}s (exit {r.returncode}) {r.stderr[-200:]}")
     g.reload(); g.wait_for_function('window.ui'); time.sleep(.4)
 
 def tunnels():

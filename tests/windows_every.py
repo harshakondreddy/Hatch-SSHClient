@@ -76,7 +76,7 @@ try:
             setup(); time.sleep(.3)
         try: open_(); items = g.evaluate(FIND)
         except Exception as x:
-            missed[screen] = 'could not open: ' + str(x).splitlines()[0][:150]; print('   could not open', screen, str(x)[:300], flush=True); continue
+            missed[screen] = 'could not open: ' + str(x).splitlines()[0][:150]; print('   could not open', screen, str(x)[:1500], flush=True); continue
         done = set()
         for it in items[:90]:
             if not it['name']: nameless.setdefault(it['html'], screen)
