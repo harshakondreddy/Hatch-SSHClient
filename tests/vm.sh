@@ -10,7 +10,7 @@ export PATH=/opt/homebrew/bin:$PATH
 cd "$(dirname "$0")/.."
 V=hatchui
 [ "$1" = delete ] && exec limactl delete -f $V
-files=${*:-layout new ui fixes cases core demo review every functional e2e stress}
+files=${*:-layout new ui fixes cases core demo review every functional e2e ux stress}
 if ! limactl list -q | grep -qx $V; then
   limactl start -y --name=$V --cpus=4 --memory=4 --disk=20 --mount-none --containerd=none template:ubuntu-24.04
   limactl shell --workdir / $V sudo bash -c '

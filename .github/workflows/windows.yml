@@ -126,6 +126,9 @@ jobs:
       - name: End to end, whole tasks by clicking and typing
         run: python tests/e2e.py
         timeout-minutes: 15
+      - name: The window itself, forms, keyboard, layout, contrast and rough use
+        run: python tests/ux.py
+        timeout-minutes: 15
       - name: Pressure, many terminals, files and connections, and a line that is cut
         run: python tests/stress.py
         timeout-minutes: 20
@@ -160,7 +163,7 @@ jobs:
           sudo /opt/t/bin/playwright install --with-deps chromium >/dev/null
           failed=0
           node --test tests/unit.test.mjs || failed=1
-          for f in ui core fixes demo functional e2e stress; do
+          for f in ui core fixes demo functional e2e ux stress layout; do
             [ $f = demo ] && python3 demo/build.py
             sudo env DEVSERVER="$PWD/src-tauri/target/debug/devserver" /opt/t/bin/python tests/$f.py | tee $f.log || true
             tail -1 $f.log | grep -q ' 0 failed' || failed=1

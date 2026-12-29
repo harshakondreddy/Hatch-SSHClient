@@ -3,6 +3,7 @@
 import {test} from 'node:test'; import assert from 'node:assert/strict';
 import * as L from '../ui/layout.js';
 import {compile, find, BUILT_IN, hexOf, inkOn} from '../ui/highlight.js';
+import {typeOf} from '../ui/editor.js';
 import {winKey, slashed, unslashed, psq} from '../ui/win.js';
 
 const rng = seed => n => { seed = (seed * 48271) % 2147483647; return seed % n };
@@ -52,6 +53,11 @@ test('highlights never overlap, stay inside the line and never hang', () => {
   find('a'.repeat(4000), [], BUILT_IN); find('/a'.repeat(2000), [], BUILT_IN); find('1.'.repeat(2000), [], BUILT_IN);
   assert.deepEqual(find('error '.repeat(1000), [], BUILT_IN), []);   // very long lines are left alone
   assert.ok(Date.now() - start < 3000, `took ${Date.now() - start} ms`);
+});
+
+test('the editor knows what kind of file it has', () => {
+  for (const [name, type] of [['a.YAML', 'yaml'], ['x.yml', 'yaml'], ['a.json', 'json'], ['app.log', 'log'], ['messages-20260101', 'log'], ['run.sh', 'sh'], ['.bashrc', 'sh'], ['sshd_config', ''], ['config', 'conf'], ['etc.hosts', 'conf'], ['nginx.conf', 'conf'], ['notes', ''], ['a.bin', '']])
+    assert.equal(typeOf(name), type, name);
 });
 
 test('colors are always usable', () => {

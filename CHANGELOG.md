@@ -5,6 +5,10 @@
 - Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.
 - Fixed, on the Mac too: running a command on a jump host and a server behind it at once could end the second with "Disconnected".
 - Fixed, on the Mac too: unusual output from a server could make a session log use more and more memory.
+- Fixed, on the Mac too: a double-click on "Add" or "Add and start" could save a snippet or a tunnel twice.
+- Fixed, on the Mac too: four switches and fields in Settings had no name for screen readers.
+- Fixed: the empty Tunnels screen showed "${here}" instead of the computer's name.
+- Fixed: "Match Windows" was cut off in the theme choice.
 - Fixed: saving while Excel had hosts.xlsx open showed a bare Windows error number. It now says to close it there.
 - Fixed: downloading a file named like a Windows device (COM¹, LPT²) is renamed, as the others are.
 - Fixed, on the Mac too: opening a named pipe or other special file in the editor hung instead of saying it is not a regular file.
