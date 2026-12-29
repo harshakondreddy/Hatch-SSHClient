@@ -47,6 +47,13 @@ jobs:
           "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
           Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
           if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe'))) { throw 'not installed' }
+      # The ARM machines sit on the first-sign-in privacy screen, which covers the whole desktop.
+      - name: An empty desktop
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord
+          Get-Process WWAHost, UserOOBEBroker, FirstLogonAnim -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: Use it like a person
         shell: pwsh
         timeout-minutes: 15
