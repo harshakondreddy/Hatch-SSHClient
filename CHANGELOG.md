@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.
+- Fixed: a change that finished saving after you had left the Servers screen could raise an error in the window.
 
 ## 0.4.6
 
