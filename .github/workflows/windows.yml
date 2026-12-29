@@ -40,6 +40,16 @@ jobs:
           python -m playwright install chromium
           python tests/windows.py
         timeout-minutes: 15
+      - name: The same with Windows PowerShell 5.1, as on a PC without PowerShell 7
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*\PowerShell\7*' }) -join ';'
+          $env:PS51 = '1'
+          python tests/windows.py
+        shell: powershell
+        timeout-minutes: 15
+      - name: Every button on every screen
+        run: python tests/windows_every.py
+        timeout-minutes: 20
       - name: kubectl, to go inside the app
         shell: bash
         run: |

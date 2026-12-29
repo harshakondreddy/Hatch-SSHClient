@@ -144,6 +144,8 @@ try:
     g.locator('.srv').filter(has=g.locator('b:text-is("This PC")')).first.dblclick()
     ok('a PowerShell terminal opens', see('PS '))
     ent('echo "sum=$(40+2)"'); ok('it runs commands', see('sum=42'))
+    want = '5' if os.environ.get('PS51') else '7'
+    ent('echo "version=$($PSVersionTable.PSVersion.Major)"'); ok(f'this run uses PowerShell {want}', see(f'version={want}'))
     pane = g.evaluate('()=>ui.active.id')
     (home / 'some folder').mkdir()
     ent("cd 'some folder'")
