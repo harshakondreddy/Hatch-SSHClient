@@ -184,7 +184,7 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
     progress(core, &name, true, n, m.len(), &mut t, true); Ok(1)
 }
 /// The mode a new file gets on the server.
-fn usual(m: &std::fs::Metadata) -> u32 {
+pub(crate) fn usual(m: &std::fs::Metadata) -> u32 {
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; m.permissions().mode() & 0o777 }
     #[cfg(not(unix))] { let _ = m; 0o644 }
 }
