@@ -82,7 +82,7 @@ jobs:
 
   linux:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # the release tests/vm.sh uses; 26.04 has a different sudo
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
