@@ -41,6 +41,8 @@ With Rust (MSVC) and Node installed, in the repository:
 | `python tests/windows.py` | The window and core against PowerShell (7, and 5.1 with `PS51=1`), local files, keys, the clipboard, and an SSH server inside the test |
 | `python tests/windows_sshd.py` | Against real OpenSSH servers: keys, SFTP, SCP, jump hosts, tunnels, SOCKS, agent forwarding, run on many, telnet, session logs, `~/.ssh/config`, a lost connection. Needs MSYS2 with `openssh`. Also runs on Linux |
 | `python tests/windows_every.py` | Presses the controls on every screen and fails on a script error or an unnamed control |
+| `python tests/functional.py`, `e2e.py`, `stress.py` | Features at their edges, whole tasks, and load. See tests/README.md. Need MSYS2 with `openssh`; also run on Linux |
+| `node --test tests/unit.test.mjs` | Unit tests of the window's pure parts |
 | `python tests/windows_app.py <Hatch.exe>` | The installed app |
 
 The Python tests need the test build (`cargo build --no-default-features --features dev`). `windows.py` and `windows_sshd.py` set the `ssh-agent` service to manual, start it and empty it, so run them on a throwaway machine.
