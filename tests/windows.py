@@ -9,7 +9,8 @@ from playwright.sync_api import sync_playwright
 if os.name != 'nt': sys.exit('This test is for Windows. On Linux run the other files in tests/.')
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEV = os.environ.get('DEVSERVER', str(ROOT / 'src-tauri/target/debug/devserver.exe'))
-T = pathlib.Path(tempfile.mkdtemp(prefix='hatch.')).resolve()
+# Not mkdtemp: Python gives its folder an "OWNER RIGHTS" entry, and Windows' OpenSSH refuses keys that carry it.
+T = pathlib.Path(tempfile.gettempdir()).resolve() / f'hatch.{os.getpid()}.{int(time.time())}'
 home, files = T / 'home', T / 'served'
 for d in (home / '.ssh', home / 'Downloads', files): d.mkdir(parents=True)
 PW = 'correct-horse-7'
@@ -57,15 +58,17 @@ async def agent_keys(conn):
 async def serve(process):
     if process.command: process.exit(0); return   # no bash and no /proc here
     process.stdout.write('fake$ ')
-    try:
-        async for line in process.stdin:
-            word = line.strip()
-            if word == 'agent':
-                try: process.stdout.write(f'agent-keys={await agent_keys(process.channel.get_connection())}\r\n')
-                except Exception as x: process.stdout.write(f'agent-none {type(x).__name__}\r\n')
-            elif word: process.stdout.write(f'you said {word}\r\n')
-            process.stdout.write('fake$ ')
-    except asyncssh.TerminalSizeChanged: pass
+    while True:
+        try: line = await process.stdin.readline()
+        except asyncssh.TerminalSizeChanged: continue   # the window sizes the terminal after it opens
+        except (asyncssh.BreakReceived, asyncssh.SignalReceived): break
+        if not line: break
+        word = line.strip()
+        if word == 'agent':
+            try: process.stdout.write(f'agent-keys={await agent_keys(process.channel.get_connection())}\r\n')
+            except Exception as x: process.stdout.write(f'agent-none {type(x).__name__}\r\n')
+        elif word: process.stdout.write(f'you said {word}\r\n')
+        process.stdout.write('fake$ ')
     process.exit(0)
 
 async def agent_listener(conn): return True   # asyncssh makes a Unix socket for this; only the channel is wanted
@@ -81,9 +84,9 @@ threading.Thread(target=ssh_server, daemon=True).start()
 # ---- the ssh-agent Windows comes with
 agent = ps("Set-Service ssh-agent -StartupType Manual; Start-Service ssh-agent; (Get-Service ssh-agent).Status") == 'Running'
 if agent:
-    run('icacls', str(T / 'agent_key'), '/inheritance:r', '/grant:r', f"{os.environ['USERNAME']}:F")
     run('ssh-add', '-D'); added = run('ssh-add', str(T / 'agent_key'))
     agent = added.returncode == 0
+    if not agent: print('ssh-add:', added.stderr.strip())
 
 # ---- the core and the window
 E = dict(os.environ, USERPROFILE=str(home), PORT='2399')
@@ -171,7 +174,6 @@ try:
     saved = call('save_output', {'name': 'a:b?.log', 'text': 'x'}); ok('saved output gets a name Windows allows', saved == 'Downloads/a_b_.log' and (home / saved).is_file(), saved)
     made = call('keygen', {'name': 'id_test', 'kind': 'ed25519', 'phrase': 'open sesame'})
     key = home / '.ssh/id_test'
-    run('icacls', str(key), '/inheritance:r', '/grant:r', f"{os.environ['USERNAME']}:F")
     read = run('ssh-keygen', '-y', '-P', 'open sesame', '-f', str(key))
     ok('a new key opens with ssh-keygen and its passphrase', read.returncode == 0 and read.stdout.split()[1] == made['public'].split()[1], read.stderr)
     ok('its comment names this PC', made['public'].split()[2] == f"{os.environ['USERNAME']}@{os.environ['COMPUTERNAME'].lower()}", made['public'])
