@@ -1,0 +1,55 @@
+# The installed app used like a person uses it, on a runner's own desktop. It takes the installer the Windows
+# workflow last built on this branch, so it runs in minutes. Screenshots and a video are kept as an artifact.
+name: Windows desktop
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [tests/windows_desktop.py, .github/workflows/desktop.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tools
+        run: |
+          pip install playwright==1.63.0 pillow pywinauto imageio-ffmpeg
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed openssh
+        shell: pwsh
+      - name: The latest installer of this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ids = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --branch $env:GITHUB_REF_NAME --event push --limit 15 --json databaseId --jq '.[].databaseId'
+          foreach ($id in $ids) {
+            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir installer 2>$null
+            if ($LASTEXITCODE -eq 0) { Write-Host "installer from run $id"; break }
+          }
+          $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'no installer found' }
+          # Marked as downloaded from the internet, as a browser would mark it.
+          Set-Content -Path $setup.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe'))) { throw 'not installed' }
+      - name: Use it like a person
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution stays: $_" }
+          python tests/windows_desktop.py (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-screens
+          path: shots/
+          if-no-files-found: ignore
