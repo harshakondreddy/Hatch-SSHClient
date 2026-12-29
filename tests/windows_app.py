@@ -59,7 +59,8 @@ try:
     ok('keys reach it and output comes back', until(lambda: 'sum=42' in g.evaluate('()=>ui.text()')), g.evaluate('()=>ui.text()')[-300:])
     g.screenshot(path=str(shots / 'app-1.png'))
     g.keyboard.press('Control+Shift+O')
-    own = lambda: [x for x in pages() if 'pop.html' in x.url]
+    # A new window reaches Playwright only while it is talking to a page: ask the main one, not just sleep.
+    own = lambda: g.wait_for_timeout(100) or [x for x in pages() if 'pop.html' in x.url]
     ok('a terminal opens in its own window', until(lambda: own() and own()[0].evaluate('()=>!!window.popup')), [x.url for x in pages()])
     if not own():
         print('   popped:', g.evaluate('()=>[...ui.panes.values()].map(p=>[p.id,!!p.popped,!!p.cut])'), 'window says:', g.inner_text('body')[-400:])
@@ -68,7 +69,7 @@ try:
     if own():
         ok('with the history', until(lambda: own()[0].evaluate("()=>Array.from({length:popup.term.buffer.active.length},(_,i)=>popup.term.buffer.active.getLine(i).translateToString(true)).join('\\n')").find('sum=42') >= 0))
         own()[0].screenshot(path=str(shots / 'app-2-own-window.png'))
-        own()[0].keyboard.press('Control+Shift+W'); ok('and closes again', until(lambda: not own()))
+        own()[0].click('.xterm-screen'); own()[0].keyboard.press('Control+Shift+W'); ok('and closes again', until(lambda: not own()), [x.url for x in pages()])
     ok('no errors in the window', not errs, errs[:4])
 finally:
     for hive in set_in:
