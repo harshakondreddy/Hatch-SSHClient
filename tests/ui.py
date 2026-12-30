@@ -135,7 +135,7 @@ try:
     g.emulate_media(color_scheme='light'); g.click('#left [data-t=gear]'); g.click('[data-v=light]'); time.sleep(.3); g.screenshot(path=str(shots/'7-light.png')); g.click('[data-v=dark]'); g.click('#pd'); srv()
     ids=g.evaluate('()=>ui.tabs().length'); 
     while g.locator('.tab [data-x],.nm [data-c]').count():
-        g.locator('.tab [data-x],.nm [data-c]').first.click(force=True); time.sleep(.15)
+        g.locator('.tab [data-x],.nm [data-c]').first.evaluate('b=>b.click()'); time.sleep(.15)   # a narrow tab hides its close button
         if g.is_visible('#sheet .warn'): g.click('#sheet .warn')
     ok('closing every tab ends every connection',until(lambda:sh("pgrep -f 'sshd.*sc(free|none)'").stdout=='' ),sh("pgrep -af 'sshd.*sc'").stdout[:200]); g.screenshot(path=str(shots/'8-empty.png')); ok('no errors in the window',not errs,str(errs[:3])); b.close()
 finally:

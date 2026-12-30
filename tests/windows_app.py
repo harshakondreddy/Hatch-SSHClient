@@ -71,6 +71,7 @@ try:
         own()[0].screenshot(path=str(shots / 'app-2-own-window.png'))
         own()[0].click('.xterm-screen'); own()[0].keyboard.press('Control+Shift+W'); ok('and closes again', until(lambda: not own()), [x.url for x in pages()])
     listed = "()=>{const f=[...document.querySelectorAll('#files .file')];return f.length>0&&f.every(x=>!x.title.includes('access')&&!x.querySelector('.perm').textContent)&&document.getElementById('fp').classList.contains('noperm')}"
+    if g.evaluate("()=>document.getElementById('fp').hidden"): g.click('#tools [data-t=dir]')
     ok('files on this PC show no made-up permissions', until(lambda: g.evaluate(listed)), g.evaluate("()=>document.getElementById('files').innerHTML.slice(0,300)"))
     g.keyboard.press('Control+Comma'); until(lambda: g.locator('#pn [data-g=data]').count()); g.click('#pn [data-g=data]')
     ok('the local terminal choice looks like the other choices', g.locator('select.field#lsh').count() == 1)
