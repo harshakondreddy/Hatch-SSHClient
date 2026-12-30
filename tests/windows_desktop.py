@@ -75,6 +75,8 @@ def windows(title_has):
 def place(h, x, y, w, hh):
     u.ShowWindow(h, 9); u.MoveWindow(h, x, y, w, hh, True); front(h)
 def front(h):
+    # The ARM image opens an update window for WSL at a time of its own, over whatever is being clicked.
+    subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)
     # Only a process that has just sent input may take the foreground. A mouse "move" of nothing does it;
     # a tap on Alt would put the window into its menu mode, where it stops answering.
     send(INPUT(0, _U(mi=MI(0, 0, 0, 0x0001, 0, None)))); u.SetForegroundWindow(h); time.sleep(.5)
