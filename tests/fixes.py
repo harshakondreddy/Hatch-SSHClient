@@ -17,6 +17,11 @@ BODY=r'''
     g.click('#tools [data-t=dir]'); goto=lambda d:(g.fill('#pi',d),g.press('#pi','Enter'),until(lambda:g.input_value('#pi')==d and g.locator('.file[data-f=logs]').count()==1),time.sleep(.3))
     goto(H_+'/d1'); g.click('.file[data-f=logs]'); first=g.locator('.file.on').count(); goto(H_+'/d2')
     ok('selection is cleared when the folder changes',first==1 and g.locator('.file.on').count()==0 and g.is_disabled('#delf'))
+    # a slow listing that answers after a newer one must not replace it: the list would show one folder and hold another
+    sh(f'su scfree -c "mkdir -p {H_}/big && cd {H_}/big && seq 30000 | xargs touch"'); go=lambda d:(g.fill('#pi',d),g.press('#pi','Enter'))
+    go(H_+'/big'); go(H_+'/d1'); until(lambda:g.locator('.file[data-f=logs]').count()==1 and g.input_value('#pi')==H_+'/d1'); time.sleep(8)
+    held=g.evaluate('()=>[ui.active.view,ui.active.files.map(f=>f.name).slice(0,3)]'); g.click('.file[data-f=logs]')
+    ok('a slow older listing does not replace the folder on screen',held==[H_+'/d1',['logs']] and g.locator('.file.on').count()==1,str(held))
     g.click('#tools [data-t=dir]'); g.click('[data-t=right]'); until(lambda:g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length==2')); see('scfree@')
     ent(f'cd {H_}/work'); until(lambda:g.evaluate('()=>ui.active.cwd')==H_+'/work'); g.locator('.pane .tt').first.click(); time.sleep(.3)
     r=g.evaluate("()=>{const r=[...document.querySelectorAll('.pane .tt')].at(-1).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")

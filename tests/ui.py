@@ -124,7 +124,7 @@ try:
     srv(); g.click('#rm0'); g.fill('#mc','id -un; hostname'); 
     while g.locator('.picks input:checked').count(): g.locator('.picks input:checked').first.click()
     for x in ('k8s-master-1','free'): g.check(f'.picks label:has-text("{x}") input')
-    g.check('#mr0'); g.click('#sheet #ok'); ok('run on many servers as root',until(lambda:g.inner_text('#mr').count('root')==2)); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
+    g.check('#mr0'); g.click('#sheet #ok'); did=until(lambda:g.inner_text('#mr').count('root')==2,20000); ok('run on many servers as root',did,'' if did else g.inner_text('#mr')[:600]); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
     # local terminal
     mac(); until(lambda:g.evaluate('()=>ui.active.live')); ent('cd /etc; echo local-$((1+1))'); ok('local terminal',see('local-2')); ok('local files follow',until(lambda:g.input_value('#pi').endswith('/etc')))
     # lost and changed

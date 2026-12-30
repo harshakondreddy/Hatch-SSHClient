@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed, on the Mac too: a slow folder listing that arrived after a newer one replaced it behind the screen. Clicks on the files then did nothing, and an upload or new file could go to the other folder.
 - Fixed, on the Mac too: in a narrow window the user and root switch above the file list was cut to "r...".
 - Windows: the two color schemes named after the Mac are shown as Soft Dark and Soft Light.
 - Windows: the log of a running session no longer shows as 0 B, and counts toward the space limit.
