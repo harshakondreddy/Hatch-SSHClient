@@ -76,7 +76,7 @@ def place(h, x, y, w, hh):
     u.ShowWindow(h, 9); u.MoveWindow(h, x, y, w, hh, True); front(h)
 def front(h):
     # The ARM image opens an update window for WSL at a time of its own, over whatever is being clicked.
-    subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)
+    if not os.environ.get('WSL_OK'): subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)
     # Only a process that has just sent input may take the foreground. A mouse "move" of nothing does it;
     # a tap on Alt would put the window into its menu mode, where it stops answering.
     send(INPUT(0, _U(mi=MI(0, 0, 0, 0x0001, 0, None)))); u.SetForegroundWindow(h); time.sleep(.5)
@@ -144,7 +144,7 @@ def title(hw):
 try:
   subprocess.run(['powershell.exe', '-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()']); time.sleep(2)
   if os.environ.get('SETUP'): as_downloaded(os.environ['SETUP'])
-  subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)   # the ARM image opens an update prompt for it
+  if not os.environ.get('WSL_OK'): subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)   # the ARM image opens an update prompt for it
   with sync_playwright() as p:
     app, b, g, h = launch(p)
     W_, H_ = min(1400, SW - 20), min(860, SH - 60); place(h, 0, 0, W_, H_)
@@ -214,7 +214,7 @@ try:
         for klid, (name, keys) in WANT.items():
             layout(klid); type_text('x');
             for scan, _ in keys: altgr(scan)
-            want = 'x' + ''.join(c for _, c in keys); time.sleep(1)
+            want = 'x' + ''.join(c for _, c in keys); until(lambda: want in text().replace('\n', ''), 15)
             ok(f'{name} AltGr characters arrive in {where}', want in text().replace('\n', ''), (want, text().strip()[-120:]))
             shot(f'altgr-{name}-{where.split()[-1]}'); chord('ctrl', 'c'); time.sleep(.5)
         layout('00000409')
@@ -249,6 +249,14 @@ try:
     if g.is_hidden('#files'): front(h); chord('ctrl', 'shift', 'b')
     ok('and the file list follows its folder', until(lambda: 'Windows' in g.input_value('#pi'), 20), g.input_value('#pi')); shot('command-prompt')
     front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10); real_click('#pn [data-g=data]'); g.select_option('#lsh', 'ps'); real_click('#pd')
+
+    # WSL as the local terminal, where the machine has one.
+    if os.environ.get('WSL_OK'):
+        front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10); real_click('#pn [data-g=data]'); g.select_option('#lsh', 'wsl'); real_click('#pd')
+        g.evaluate("()=>ui.connect('local')"); until(lambda: text().rstrip().endswith(('#', '$')), 60); real_click('.pane.on .tt'); type_text('echo wsl-$((40+2)) $(uname -s)'); chord('enter')
+        ok('WSL opens as the local terminal and runs Linux', until(lambda: 'wsl-42 Linux' in text(), 30), text()[-300:]); shot('wsl')
+        front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10); real_click('#pn [data-g=data]'); g.select_option('#lsh', 'ps'); real_click('#pd')
+    else: note('WSL was not tried: this machine has none')
 
     # A terminal in a window of its own.
     g.evaluate("()=>ui.connect('local')"); until(lambda: text().rstrip().endswith('>'), 60); real_click('.pane.on .tt')
