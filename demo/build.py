@@ -3,7 +3,7 @@ import os, shutil
 H=os.path.dirname(os.path.abspath(__file__)); U=H+'/../ui/'; L=H+'/site/'; os.makedirs(L,exist_ok=True)
 for f in('api.js','session.js','sim.js','extra.js','fake.js'): shutil.copy(H+'/'+f,L+f)
 import os; os.makedirs(L+'vendor',exist_ok=True); shutil.copy(U+'vendor/cm.js',L+'vendor/cm.js')
-for f in('app.js','layout.js','scroll.js','highlight.js','editor.js','big.js','more.js','kube.js','logos.js','sleep.js','pop.js','pop.html','pop.css'): shutil.copy(U+f,L+f)
+for f in('app.js','layout.js','scroll.js','highlight.js','editor.js','big.js','more.js','kube.js','logos.js','sleep.js','pop.js','pop.html','pop.css','win.js'): shutil.copy(U+f,L+f)
 h=open(U+'index.html').read()
 def q(o,n):
     global h

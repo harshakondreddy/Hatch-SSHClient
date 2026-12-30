@@ -1,5 +1,5 @@
 //! Terminals: on a server or on this Mac, with the same flow control for both.
-use crate::{Core, files, lock, logs::Log, nonce, ssh::{self, Conn, quote}, telnet::{self, Telnet}};
+use crate::{Core, files, lock, logs::Log, nonce, os, ssh::{self, Conn, quote}, telnet::{self, Telnet}};
 use anyhow::{Result, anyhow, bail};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use russh::ChannelMsg;
@@ -12,19 +12,22 @@ const WINDOW: usize = 1 << 20; // bytes the window may still have to draw before
 type Todo = Arc<Mutex<VecDeque<Step>>>; #[derive(Clone, PartialEq)] enum Step { Line(String), Root, IfRoot }
 fn lines(t: &str) -> impl Iterator<Item = Step> { t.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| Step::Line(l.into())) }
 enum Cmd { Input(Vec<u8>), Size(u16, u16), Close }
-pub struct Pane { pub host: String, tx: mpsc::UnboundedSender<Cmd>, credit: Arc<Semaphore>, pub conn: Option<Arc<Conn>>, files: bool, gone: Arc<tokio::sync::Notify>, todo: Todo, pid: Option<u32>, armed: Arc<AtomicU8>, echo: Arc<AtomicBool>, bash: bool, pub _via: Option<Arc<Conn>> }
+pub struct Pane { pub host: String, tx: mpsc::UnboundedSender<Cmd>, credit: Arc<Semaphore>, pub conn: Option<Arc<Conn>>, files: bool, gone: Arc<tokio::sync::Notify>, todo: Todo, pid: Option<u32>, armed: Arc<AtomicU8>, echo: Arc<AtomicBool>, bash: bool, pub _via: Option<Arc<Conn>>, #[cfg_attr(not(windows), allow(dead_code))] dir: Arc<Mutex<String>> }
 impl Pane {
     pub fn input(&self, b: Vec<u8>) { let _ = self.tx.send(Cmd::Input(b)); }
     pub fn size(&self, c: u16, r: u16) { if c > 1 && r > 1 { let _ = self.tx.send(Cmd::Size(c, r)); } }
     pub fn ack(&self, n: usize) { self.credit.add_permits(n.min(WINDOW)) }
+    #[cfg(not(windows))]
     pub fn cwd(&self) -> Option<String> { cwd(self.pid?) }
+    #[cfg(windows)]
+    pub fn cwd(&self) -> Option<String> { let _ = self.pid; Some(lock(&self.dir).clone()).filter(|d| !d.is_empty()) }
 }
 #[cfg(target_os = "macos")]
 fn cwd(pid: u32) -> Option<String> { unsafe {
     let mut i: libc::proc_vnodepathinfo = std::mem::zeroed(); let n = std::mem::size_of_val(&i) as i32;
     if libc::proc_pidinfo(pid as i32, libc::PROC_PIDVNODEPATHINFO, 0, &mut i as *mut _ as *mut _, n) != n { return None }
     Some(std::ffi::CStr::from_ptr(i.pvi_cdir.vip_path.as_ptr() as *const _).to_string_lossy().into_owned()) } }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn cwd(pid: u32) -> Option<String> { Some(std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.to_string_lossy().into_owned()) }
 
 async fn flush(core: &Core, id: u32, credit: &Semaphore, log: &mut Option<Log>, b: &mut Vec<u8>) { if b.is_empty() { return } if let Some(l) = log { l.add(b) } if let Ok(p) = credit.acquire_many(b.len().min(WINDOW) as u32).await { p.forget() } core.send(id, b); b.clear() }
@@ -63,14 +66,14 @@ pub async fn files(core: &Arc<Core>, id: u32, host: &str) -> Result<V> {
     let conn = if host == "local" { None } else { Some(ssh::get(core, &core.host(host)?).await?) }; let (tx, _) = mpsc::unbounded_channel();
     let _hold = conn.as_ref().map(ssh::hold);
     let scp = match &conn { Some(c) => files::uses_shell(core, c).await?, None => false };
-    lock(&core.panes).insert(id, Pane { host: host.into(), tx, credit: Arc::new(Semaphore::new(0)), conn, files: true, gone: Default::default(), todo: Default::default(), pid: None, armed: Default::default(), echo: Default::default(), bash: false, _via: None }); Ok(json!({"scp":scp}))
+    lock(&core.panes).insert(id, Pane { host: host.into(), tx, credit: Arc::new(Semaphore::new(0)), conn, files: true, gone: Default::default(), todo: Default::default(), pid: None, armed: Default::default(), echo: Default::default(), bash: false, _via: None, dir: Default::default() }); Ok(json!({"scp":scp}))
 }
 /// The connection is gone: tell the file sessions that used it. Terminals notice by themselves.
 pub fn lost(core: &Core, host: &str) { let mut p = lock(&core.panes); let gone: Vec<u32> = p.iter().filter(|(_, p)| p.files && p.host == host && p.conn.as_ref().is_some_and(|c| c.h.is_closed())).map(|(i, _)| *i).collect(); for i in &gone { p.remove(i); } drop(p); for i in gone { ended(core, i, None, true) } }
 
-pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, run: &str, kube: &str) -> Result<V> {
+pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, run: &str, kube: &str, shell_name: &str) -> Result<V> {
     if id == 0 || lock(&core.panes).contains_key(&id) { bail!("That terminal is already open") }
-    if host == "local" { return local(core, id, cols, rows, run, kube) }
+    if host == "local" { return local(core, id, cols, rows, run, kube, shell_name) }
     let h = core.host(host)?; if h.telnet { return plain(core, id, h, cols, rows).await }
     let conn = ssh::get(core, &h).await?;
     let (mut conn, mut refused) = (conn, 0);
@@ -86,7 +89,7 @@ pub async fn open(core: &Arc<Core>, id: u32, host: &str, cols: u16, rows: u16, r
     let mut ch = ch; let (mut rd, wr) = ch.0.take().ok_or(anyhow!("Closed"))?.split(); let (tx, mut rx) = mpsc::unbounded_channel(); let credit = Arc::new(Semaphore::new(WINDOW)); let armed = Arc::new(AtomicU8::new(0)); let echo = Arc::new(AtomicBool::new(false));
     let start = core.setting("start"); let mut plan: VecDeque<Step> = lines(&start).collect(); if h.root { plan.push_back(Step::Root); plan.push_back(Step::IfRoot); plan.extend(lines(&start)) } plan.extend(lines(&h.after)); plan.extend(lines(run)); let todo: Todo = Arc::new(Mutex::new(if conn.bash { plan.clone() } else { Default::default() }));
     let gone: Arc<tokio::sync::Notify> = Default::default(); let shut = gone.clone();
-    let pane = Pane { host: host.into(), tx: tx.clone(), credit: credit.clone(), conn: Some(conn.clone()), files: false, gone: gone.clone(), todo: todo.clone(), pid: None, armed: armed.clone(), echo: echo.clone(), bash: conn.bash, _via: None }; lock(&core.panes).insert(id, pane);
+    let pane = Pane { host: host.into(), tx: tx.clone(), credit: credit.clone(), conn: Some(conn.clone()), files: false, gone: gone.clone(), todo: todo.clone(), pid: None, armed: armed.clone(), echo: echo.clone(), bash: conn.bash, _via: None, dir: Default::default() }; lock(&core.panes).insert(id, pane);
     let mut log = Log::start(core, &h.name);
     tokio::spawn(async move { while let Some(c) = rx.recv().await { if match c { Cmd::Input(b) => tokio::select! { r = wr.data_bytes(b) => r, _ = shut.notified() => { let _ = wr.signal(russh::Sig::HUP).await; let _ = wr.close().await; Err(russh::Error::Disconnect) } }, Cmd::Size(c, r) => wr.window_change(c as u32, r as u32, 0, 0).await, Cmd::Close => { let _ = wr.signal(russh::Sig::HUP).await; let _ = wr.close().await; break } }.is_err() { break } } });
     let every = lines(&start).count(); let (core2, bash) = (core.clone(), conn.bash); let c2 = conn.clone();
@@ -125,9 +128,9 @@ async fn plain(core: &Arc<Core>, id: u32, h: ssh::Host, cols: u16, rows: u16) ->
     trait Line: AsyncRead + AsyncWrite + Unpin + Send {} impl<T: AsyncRead + AsyncWrite + Unpin + Send> Line for T {}
     let (line, via): (Box<dyn Line>, Option<Arc<Conn>>) = if h.jump.is_empty() {
         (Box::new(tokio::time::timeout(Duration::from_secs(12), ssh::dial(&h)).await.map_err(|_| anyhow!("{} did not answer in 12 seconds", h.addr))?.map_err(|e| anyhow!("Cannot reach {} on port {}: {e}", h.addr, h.port))?), None)
-    } else { let v = ssh::through(core, &h, 0).await?; let ch = tokio::time::timeout(Duration::from_secs(12), v.h.channel_open_direct_tcpip(h.addr.clone(), h.port as u32, "127.0.0.1", 0)).await.map_err(|_| anyhow!("{} did not answer in 12 seconds", h.addr))?.map_err(|e| anyhow!("{} could not reach {}: {e}", v.host.name, h.addr))?; (Box::new(ch.into_stream()), Some(v)) };
+    } else { let v = ssh::through(core, &h, 0).await?; let _below = ssh::Below::new(&v); let ch = tokio::time::timeout(Duration::from_secs(12), v.h.channel_open_direct_tcpip(h.addr.clone(), h.port as u32, "127.0.0.1", 0)).await.map_err(|_| anyhow!("{} did not answer in 12 seconds", h.addr))?.map_err(|e| anyhow!("{} could not reach {}: {e}", v.host.name, h.addr))?; (Box::new(ch.into_stream()), Some(v)) };
     let (mut rd, mut wr) = tokio::io::split(line); let (tx, mut rx) = mpsc::unbounded_channel(); let credit = Arc::new(Semaphore::new(WINDOW)); let gone: Arc<tokio::sync::Notify> = Default::default();
-    lock(&core.panes).insert(id, Pane { host: h.id.clone(), tx, credit: credit.clone(), conn: None, files: false, gone: gone.clone(), todo: Default::default(), pid: None, armed: Default::default(), echo: Default::default(), bash: false, _via: via });
+    lock(&core.panes).insert(id, Pane { host: h.id.clone(), tx, credit: credit.clone(), conn: None, files: false, gone: gone.clone(), todo: Default::default(), pid: None, armed: Default::default(), echo: Default::default(), bash: false, _via: via, dir: Default::default() });
     let core2 = core.clone(); let mut log = Log::start(core, &h.name);
     tokio::spawn(async move {
         let mut t = Telnet::new(cols, rows); let mut buf = vec![0; 32 << 10]; let mut note = b"\x1b[33mTelnet: this connection is not encrypted.\x1b[0m\r\n".to_vec(); let mut lost = false;
@@ -144,30 +147,100 @@ async fn plain(core: &Arc<Core>, id: u32, h: ssh::Host, cols: u16, rows: u16) ->
 }
 /// Removes key files a quit or a crash left behind.
 pub fn forget_keys(data: &std::path::Path) { let _ = std::fs::remove_dir_all(data.join("kube-run")); }
-struct KeyFile(std::path::PathBuf);
+pub(crate) struct KeyFile(pub(crate) std::path::PathBuf);
 impl Drop for KeyFile { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
 impl KeyFile {
-    fn new(data: &std::path::Path, text: &str) -> Result<KeyFile> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let dir = data.join("kube-run"); std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-        let file = dir.join(crate::nonce()); let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&file)?;
+    /// Only the owner may read it. On Windows the user's own AppData folder sees to that.
+    pub(crate) fn new(data: &std::path::Path, text: &str) -> Result<KeyFile> {
+        let mut dirs = std::fs::DirBuilder::new(); let mut o = std::fs::OpenOptions::new(); o.write(true).create_new(true);
+        #[cfg(unix)] { use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt}; dirs.mode(0o700); o.mode(0o600); }
+        let dir = data.join("kube-run"); dirs.recursive(true).create(&dir)?;
+        let file = dir.join(crate::nonce()); let mut f = o.open(&file)?;
         let key = KeyFile(file); f.write_all(text.as_bytes())?; Ok(key)
     }
 }
 // macOS bash has a plain prompt. Color it once, after the profile files, unless the user set their own.
+#[cfg(not(windows))]
 const MAC_PROMPT: &str = r#"[ "$PS1" = '\h:\W \u\$ ' ] && PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '; unset PROMPT_COMMAND"#;
-fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str) -> Result<V> {
+/// The user's own shell, as a login shell.
+#[cfg(not(windows))]
+fn shell(_: &str) -> CommandBuilder {
+    let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()); let mut c = CommandBuilder::new(&sh); c.arg("-l"); c.env("BASH_SILENCE_DEPRECATION_WARNING", "1"); c.env("CLICOLOR", "1"); if sh.ends_with("bash") { c.env("PROMPT_COMMAND", MAC_PROMPT) } if std::env::var("LANG").is_err() { c.env("LANG", "en_US.UTF-8") } c
+}
+/// Before each prompt PowerShell says which folder it is in (OSC 9;9), after the user's own profile and prompt.
+/// PowerShell does not move its process along with "cd", so asking the system would not tell.
+#[cfg(windows)]
+const PS_PROMPT: &str = "$global:HatchPrompt = $function:prompt; function global:prompt { if ($PWD.Provider.Name -eq 'FileSystem') { [Console]::Write([string][char]27 + ']9;9;' + $PWD.ProviderPath + [char]7) } & $global:HatchPrompt }";
+/// PowerShell 7 when it is installed, else the one that comes with Windows. Command Prompt and WSL by choice.
+#[cfg(windows)]
+fn shell(name: &str) -> CommandBuilder {
+    match name {
+        // Command Prompt says where it is the same way, through its prompt.
+        "cmd" => { let mut c = CommandBuilder::new("cmd.exe"); c.env("PROMPT", "$e]9;9;$p$e\\$p$g"); return c }
+        "wsl" => return CommandBuilder::new("wsl.exe"),
+        _ => {}
+    }
+    let pwsh = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("pwsh.exe")).find(|p| p.is_file()));
+    let mut c = CommandBuilder::new(pwsh.map(|p| p.into_os_string()).unwrap_or_else(|| "powershell.exe".into())); c.args(["-NoLogo", "-NoExit", "-Command", PS_PROMPT]); c
+}
+/// Keeps the last folder the shell reported. A report can arrive in two pieces.
+#[cfg(any(windows, test))]
+fn follow(dir: &Mutex<String>, tail: &mut Vec<u8>, b: &[u8]) {
+    const MARK: &[u8] = b"\x1b]9;9;";
+    tail.extend_from_slice(b);
+    while let Some(i) = tail.windows(MARK.len()).position(|w| w == MARK) {
+        let from = i + MARK.len(); let Some(n) = tail[from..].iter().position(|c| *c == 7 || *c == 0x1b) else { tail.drain(..i); if tail.len() > 4096 { tail.clear() } return };
+        *lock(dir) = os::shown(std::path::Path::new(&*String::from_utf8_lossy(&tail[from..from + n]))); tail.drain(..from + n + 1);
+    }
+    let cut = tail.len().saturating_sub(MARK.len() - 1); tail.drain(..cut);
+}
+#[cfg(not(any(windows, test)))]
+fn follow(_: &Mutex<String>, _: &mut Vec<u8>, _: &[u8]) {}
+type Master = Arc<Mutex<Option<Box<dyn portable_pty::MasterPty + Send>>>>;
+/// How the shell ended, once its output has.
+#[cfg(not(windows))]
+fn exit_of(mut kid: Box<dyn portable_pty::Child + Send + Sync>, _: &Master) -> impl FnOnce() -> Option<u32> + Send + 'static { move || kid.wait().ok().map(|s| s.exit_code()) }
+/// A Windows console keeps its output open after the shell has ended, so the shell is watched and the console closed.
+#[cfg(windows)]
+fn exit_of(mut kid: Box<dyn portable_pty::Child + Send + Sync>, master: &Master) -> impl FnOnce() -> Option<u32> + Send + 'static {
+    let master = master.clone();
+    let waiting = std::thread::spawn(move || { let code = kid.wait().ok().map(|s| s.exit_code()); std::thread::sleep(Duration::from_millis(200)); let m = lock(&master).take(); drop(m); code });
+    move || waiting.join().ok().flatten()
+}
+fn local(core: &Arc<Core>, id: u32, cols: u16, rows: u16, run: &str, kube: &str, shell_name: &str) -> Result<V> {
     let size = |c, r| PtySize { cols: c, rows: r, pixel_width: 0, pixel_height: 0 }; let pty = native_pty_system().openpty(size(cols, rows))?;
-    let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()); let mut c = CommandBuilder::new(&sh); c.arg("-l"); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.env("BASH_SILENCE_DEPRECATION_WARNING", "1"); c.env("CLICOLOR", "1"); if sh.ends_with("bash") { c.env("PROMPT_COMMAND", MAC_PROMPT) } if std::env::var("LANG").is_err() { c.env("LANG", "en_US.UTF-8") } c.cwd(&core.home);
+    let mut c = shell(shell_name); c.env("TERM", "xterm-256color"); c.env("COLORTERM", "truecolor"); c.env("TERM_PROGRAM", "Hatch"); c.cwd(&core.home);
     // kubectl works here too: the one inside the app, after any of your own.
-    if let Some(d) = crate::kube::inside() { c.env("PATH", format!("{}:{}", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()), d.display())) }
+    if let Some(d) = crate::kube::inside() { let base = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()); c.env("PATH", std::env::join_paths(std::env::split_paths(&base).chain([d]))?) }
     // A pasted kubeconfig, for a pod shell or live logs: a private file that lasts as long as this terminal.
     let key = if kube.is_empty() { None } else { let k = KeyFile::new(&core.data, kube)?; c.env("KUBECONFIG", &k.0); c.env("HATCH_KUBECONFIG", &k.0); Some(k) };
-    let mut kid = pty.slave.spawn_command(c)?; drop(pty.slave); let pid = kid.process_id(); let mut rd = pty.master.try_clone_reader()?; let mut wr = pty.master.take_writer()?; let master = Mutex::new(pty.master); let mut killer = kid.clone_killer();
-    let (tx, mut rx) = mpsc::unbounded_channel(); let first = tx.clone(); let start = [core.setting("startMac"), run.into()].join("\n"); let credit = Arc::new(Semaphore::new(WINDOW)); lock(&core.panes).insert(id, Pane { host: "local".into(), tx, credit: credit.clone(), conn: None, files: false, gone: Default::default(), todo: Default::default(), pid, armed: Default::default(), echo: Default::default(), bash: false, _via: None });
-    let mut log = Log::start(core, "This Mac");
-    std::thread::spawn(move || { while let Some(c) = rx.blocking_recv() { match c { Cmd::Input(b) => { if wr.write_all(&b).and_then(|_| wr.flush()).is_err() { break } } Cmd::Size(c, r) => { let _ = lock(&master).resize(size(c, r)); } Cmd::Close => { let _ = killer.kill(); break } } } });
-    let (core, rt) = (core.clone(), tokio::runtime::Handle::current());
-    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); while let Ok(n) = rd.read(&mut b) { if n == 0 { break } if let Some((tx, t)) = todo.take() { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } match rt.block_on(credit.acquire_many(n as u32)) { Ok(p) => p.forget(), Err(_) => break } if let Some(l) = &mut log { l.add(&b[..n]) } core.send(id, &b[..n]) } drop(key); drop(log); drop(rd); let code = kid.wait().ok().map(|s| s.exit_code()); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
-    Ok(json!({"follow":true,"user":std::env::var("USER").unwrap_or_default()}))
+    let kid = pty.slave.spawn_command(c)?; drop(pty.slave); let pid = kid.process_id(); let mut rd = pty.master.try_clone_reader()?; let mut wr = pty.master.take_writer()?; let master = Arc::new(Mutex::new(Some(pty.master))); let mut killer = kid.clone_killer();
+    let (tx, mut rx) = mpsc::unbounded_channel(); let first = tx.clone(); let start = [core.setting("startMac"), run.into()].join("\n"); let credit = Arc::new(Semaphore::new(WINDOW)); let dir: Arc<Mutex<String>> = Default::default(); lock(&core.panes).insert(id, Pane { host: "local".into(), tx, credit: credit.clone(), conn: None, files: false, gone: Default::default(), todo: Default::default(), pid, armed: Default::default(), echo: Default::default(), bash: false, _via: None, dir: dir.clone() });
+    let mut log = Log::start(core, if cfg!(windows) { "This PC" } else { "This Mac" });
+    let ended_by = exit_of(kid, &master);
+    std::thread::spawn(move || { while let Some(c) = rx.blocking_recv() { match c { Cmd::Input(b) => { if wr.write_all(&b).and_then(|_| wr.flush()).is_err() { break } } Cmd::Size(c, r) => { if let Some(m) = lock(&master).as_ref() { let _ = m.resize(size(c, r)); } } Cmd::Close => { let _ = killer.kill(); break } } } });
+    let (core, rt, waits) = (core.clone(), tokio::runtime::Handle::current(), cfg!(windows) && shell_name != "wsl");
+    std::thread::spawn(move || { let mut b = vec![0; 64 << 10]; let mut todo = Some((first, start)); let mut tail = vec![]; while let Ok(n) = rd.read(&mut b) { if n == 0 { break } match rt.block_on(credit.acquire_many(n as u32)) { Ok(p) => p.forget(), Err(_) => break } if let Some(l) = &mut log { l.add(&b[..n]) } follow(&dir, &mut tail, &b[..n]); core.send(id, &b[..n]);
+        // PowerShell drops what is typed while it starts, so there the commands wait for its first prompt, which names its folder.
+        if let Some((tx, t)) = todo.take_if(|_| !waits || !lock(&dir).is_empty()) { for x in lines(&t) { if let Step::Line(l) = x { let _ = tx.send(Cmd::Input(format!("{l}\r").into_bytes())); } } } } drop(key); drop(log); drop(rd); let code = ended_by(); lock(&core.panes).remove(&id); ended(&core, id, code, false); });
+    Ok(json!({"follow":true,"user":os::user().unwrap_or_default()}))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn the_folder_command_prompt_reports_is_kept() {
+        let (d, mut tail) = (Mutex::new(String::new()), vec![]);
+        follow(&d, &mut tail, b"\x1b]9;9;/tmp/a b\x1b\\C:\\>");   // ended by ESC \, as cmd's prompt can write it
+        assert!(lock(&d).ends_with("a b"), "{}", lock(&d));
+    }
+    #[test] fn the_folder_powershell_reports_is_kept() {
+        let (dir, mut tail) = (Mutex::new(String::new()), vec![]);
+        follow(&dir, &mut tail, b"text \x1b]9;9;/tmp/a\x07PS> "); assert_eq!(*lock(&dir), "/tmp/a");
+        follow(&dir, &mut tail, b"more \x1b]9"); follow(&dir, &mut tail, b";9;/tmp/"); follow(&dir, &mut tail, b"b c\x07\x1b]9;9;/tmp/d\x07"); assert_eq!(*lock(&dir), "/tmp/d");
+        follow(&dir, &mut tail, &[b'x'; 9000]); assert!(tail.len() < 8);
+    }
+}
+#[cfg(test)]
+#[path = "unit/term.rs"]
+mod unit;

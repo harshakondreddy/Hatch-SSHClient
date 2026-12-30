@@ -1,0 +1,82 @@
+# A Windows desktop with the latest Hatch build, for trying it by hand. Started by hand only, never on a push.
+# Remote Desktop is opened to your own Tailscale network and nowhere else. Setup: docs/WINDOWS.md.
+name: Windows remote desktop (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to keep it running (at most 345)
+        default: "60"
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: remote-desktop
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Both secrets are there
+        shell: pwsh
+        env:
+          HAVE_KEY: ${{ secrets.TS_AUTHKEY != '' }}
+          HAVE_PASSWORD: ${{ secrets.RDP_PASSWORD != '' }}
+        run: |
+          if ($env:HAVE_KEY -ne 'true' -or $env:HAVE_PASSWORD -ne 'true') { throw 'Add the repository secrets TS_AUTHKEY and RDP_PASSWORD first (docs/WINDOWS.md)' }
+      - name: Install the latest Hatch build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ids = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --branch $env:GITHUB_REF_NAME --limit 15 --json databaseId --jq '.[].databaseId'
+          foreach ($id in $ids) {
+            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir installer 2>$null
+            if ($LASTEXITCODE -eq 0) { break }
+          }
+          $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'no installer on this branch yet: run the Windows workflow first' }
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:USERPROFILE\Desktop\Hatch.lnk")
+          $s.TargetPath = Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe'; $s.Save()
+      - name: Tailscale
+        shell: pwsh
+        env:
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+        run: |
+          choco install tailscale -y --no-progress | Out-Null
+          $key = Join-Path $env:RUNNER_TEMP 'ts.key'
+          try {
+            Set-Content -Path $key -Value $env:TS_AUTHKEY -NoNewline
+            & "$env:ProgramFiles\Tailscale\tailscale.exe" up --auth-key="file:$key" --hostname=hatch-windows --unattended
+            if ($LASTEXITCODE) { throw 'Tailscale did not connect. Is the key still valid?' }
+          } finally { Remove-Item $key -ErrorAction SilentlyContinue }
+      - name: Remote Desktop, reachable from the tailnet only
+        shell: pwsh
+        env:
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          # Set without putting the password on a command line. Windows' own message could quote it, so it is not shown.
+          try { ([ADSI]"WinNT://$env:COMPUTERNAME/$env:USERNAME,user").SetPassword($env:RDP_PASSWORD) }
+          catch { throw 'Windows did not accept RDP_PASSWORD: use at least 14 characters with upper case, lower case, a digit and a sign' }
+          Disable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
+          New-NetFirewallRule -DisplayName 'RDP from Tailscale only' -Direction Inbound -Protocol TCP -LocalPort 3389 -RemoteAddress 100.64.0.0/10 -Action Allow | Out-Null
+          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+          Start-Service TermService
+      - name: Wait until you are done
+        shell: pwsh
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          $m = 60; if (-not [int]::TryParse($env:MINUTES, [ref]$m)) { $m = 60 }
+          $m = [Math]::Min([Math]::Max($m, 5), 345)
+          $stop = Join-Path $env:USERPROFILE 'Desktop\STOP'
+          $end = (Get-Date).AddMinutes($m)
+          Write-Host "Connect to hatch-windows as $env:USERNAME. Running for $m minutes. Make a file or folder named STOP on the desktop to end it."
+          while ((Get-Date) -lt $end -and -not (Test-Path "$stop*")) { Start-Sleep -Seconds 15 }
+      - name: Leave the tailnet
+        if: always()
+        shell: pwsh
+        run: |
+          $t = "$env:ProgramFiles\Tailscale\tailscale.exe"
+          if (Test-Path $t) { & $t logout }

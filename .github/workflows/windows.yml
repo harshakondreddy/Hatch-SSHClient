@@ -1,0 +1,185 @@
+# Builds Hatch for Windows (unsigned installer) and tests it. The Linux and Mac jobs check that nothing broke there.
+name: Windows
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    # A branch of this repository is already built on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      PYTHONUTF8: "1"
+      SHOTS: ${{ github.workspace }}\shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Rust tests
+        run: cargo test --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: Unit tests of the window
+        run: node --test tests/unit.test.mjs
+      - name: Test build of the core
+        run: cargo build --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: Window and core against PowerShell, ssh-agent and an SSH server
+        run: |
+          pip install playwright==1.63.0 asyncssh==2.24.0
+          python -m playwright install chromium
+          python tests/windows.py
+        timeout-minutes: 15
+      - name: The same with Windows PowerShell 5.1, as on a PC without PowerShell 7
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*\PowerShell\7*' }) -join ';'
+          $env:PS51 = '1'
+          python tests/windows.py
+        shell: powershell
+        timeout-minutes: 15
+      - name: Every button on every screen
+        run: python tests/windows_every.py
+        timeout-minutes: 20
+      - name: kubectl, to go inside the app
+        shell: bash
+        run: |
+          KV=v1.38.0
+          curl --proto '=https' --tlsv1.2 -fsSL "https://dl.k8s.io/release/$KV/bin/windows/amd64/kubectl.exe" -o src-tauri/kubectl.exe
+          curl --proto '=https' --tlsv1.2 -fsSL "https://raw.githubusercontent.com/kubernetes/kubernetes/$KV/LICENSE" -o src-tauri/kubectl-LICENSE.txt
+          echo "c3e0e4e867cb37aa0e84cb40d7a371701381d9d456798d5fa723dc3b440fbd63 *src-tauri/kubectl.exe" | sha256sum -c -
+          echo "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 *src-tauri/kubectl-LICENSE.txt" | sha256sum -c -
+          echo '{"bundle":{"resources":["kubectl.exe","kubectl-LICENSE.txt"]}}' > src-tauri/windows-ci.json
+      - name: Installer, not signed
+        run: npx --yes @tauri-apps/cli@2.13.1 build --ci --config src-tauri/windows-ci.json -- --locked
+      - name: Install it and start it
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          $app = Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe'
+          if (-not (Test-Path $app)) { throw "not installed: $app" }
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Hatch\kubectl.exe'))) { throw 'kubectl is not beside the app' }
+          python tests/windows_app.py $app
+          if ($LASTEXITCODE) { throw 'the installed app failed its checks' }
+      - name: Portable copy
+        shell: bash
+        run: |
+          mkdir -p out/Hatch-portable
+          cp src-tauri/target/release/Hatch.exe src-tauri/kubectl.exe src-tauri/kubectl-LICENSE.txt out/Hatch-portable/
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hatch-windows-x64
+          path: out/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots/
+          if-no-files-found: ignore
+
+  # The SSH side against real OpenSSH servers (MSYS2's, which the runner has).
+  windows-ssh:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      PYTHONUTF8: "1"
+      SHOTS: ${{ github.workspace }}\shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test build of the core
+        run: cargo build --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: An OpenSSH server
+        run: C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed openssh
+        shell: pwsh
+      - name: Keys, files, jump hosts, tunnels, proxy, agent, telnet and logs
+        run: |
+          pip install playwright==1.63.0 openpyxl
+          python -m playwright install chromium
+          python tests/windows_sshd.py
+        timeout-minutes: 15
+      - name: Functional tests, the edges of each feature
+        run: python tests/functional.py
+        timeout-minutes: 15
+      - name: End to end, whole tasks by clicking and typing
+        run: python tests/e2e.py
+        timeout-minutes: 15
+      - name: The window itself, forms, keyboard, layout, contrast and rough use
+        run: python tests/ux.py
+        timeout-minutes: 15
+      - name: Combinations of logins, splits, themes, fonts and window sizes
+        run: python tests/combos.py
+        timeout-minutes: 15
+      - name: Pressure, many terminals, files and connections, and a line that is cut
+        run: python tests/stress.py
+        timeout-minutes: 20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-ssh
+          path: shots/
+          if-no-files-found: ignore
+
+  linux:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04   # the release tests/vm.sh uses; 26.04 has a different sudo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Rust tests and the test build
+        run: |
+          cargo test --locked --no-default-features --features dev
+          cargo build --locked --no-default-features --features dev
+        working-directory: src-tauri
+      # These make and delete users as root, which is fine on a runner that is thrown away.
+      - name: Browser tests of the interface and the core
+        timeout-minutes: 30
+        run: |
+          sudo rm -f /usr/local/bin/kubectl /usr/bin/kubectl   # core.py checks a machine without one, like the test VM
+          sudo rm -f /etc/skel/.bash_profile   # the runner's new users would skip .bashrc; stock Ubuntu has no such file
+          sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server tmux vim >/dev/null
+          sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install -q playwright==1.63.0 openpyxl pillow
+          sudo /opt/t/bin/playwright install --with-deps chromium >/dev/null
+          failed=0
+          node --test tests/unit.test.mjs || failed=1
+          for f in ui core fixes demo functional e2e ux combos stress layout; do
+            [ $f = demo ] && python3 demo/build.py
+            sudo env DEVSERVER="$PWD/src-tauri/target/debug/devserver" /opt/t/bin/python tests/$f.py | tee $f.log || true
+            tail -1 $f.log | grep -q ' 0 failed' || failed=1
+          done
+          exit $failed
+
+  mac:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust tests
+        run: cargo test --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: Build the app and the .dmg
+        run: CI=1 bash build.sh

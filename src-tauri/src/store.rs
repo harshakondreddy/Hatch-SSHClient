@@ -66,10 +66,10 @@ fn write(p: &Path, book: &Book) -> Result<()> {
         for (r, id) in s.order.iter().filter(|i| s.rows.contains_key(*i)).enumerate() { for (c, h) in s.head.iter().enumerate() { if let Some(v) = s.rows[id].get(h).filter(|v| !v.is_empty()) { ws.write_string_with_format(r as u32 + 1, c as u16, v, &plain)?; } } }
         ws.set_freeze_panes(1, 0)?;
     }
-    w.save(&tmp)?; load(&tmp)?; fs::File::open(&tmp)?.sync_all()?;
+    w.save(&tmp)?; load(&tmp)?; fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?; // Windows syncs only a file opened for writing
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?; }
     if p.exists() { fs::copy(p, p.with_extension("backup.xlsx"))?; }
-    fs::rename(tmp, p)?; Ok(())
+    fs::rename(tmp, p).map_err(|e| if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) { anyhow::Error::new(e).context("hosts.xlsx is open in another program, such as Excel. Close it there, then try again") } else { e.into() })
 }
 fn stamp(p: &Path) -> Option<SystemTime> { fs::metadata(p).ok()?.modified().ok() }
 
@@ -98,6 +98,14 @@ impl Store {
     }
     pub fn rows(&self, n: &str) -> Vec<Row> { self.book.get(n).map(|s| s.order.iter().filter_map(|i| s.rows.get(i).cloned()).collect()).unwrap_or_default() }
     pub fn json(&self) -> V { V::Object(SHEETS.iter().map(|(n, _)| (n.to_string(), V::Array(self.rows(n).into_iter().map(|r| V::Object(r.into_iter().map(|(k, v)| (k, V::String(v))).collect::<Map<_, _>>())).collect()))).collect()) }
+    /// Saves one server's password without the window knowing. What the window last saw stays the base of its next
+    /// save: a row added to the file meanwhile would otherwise look like one the window had deleted.
+    pub fn keep_password(&mut self, host: &str, password: &str) -> Result<()> {
+        let mut known = self.book.clone(); let mut rows = self.rows("Hosts"); let Some(r) = rows.iter_mut().find(|r| r.get("id").is_some_and(|i| i == host)) else { return Ok(()) };
+        r.insert("password".into(), password.into()); let rows: Vec<V> = rows.into_iter().map(|r| V::Object(r.into_iter().map(|(k, v)| (k, V::String(v))).collect())).collect(); self.put("Hosts", &rows)?;
+        if let Some(r) = known.get_mut("Hosts").and_then(|s| s.rows.get_mut(host)) { if password.is_empty() { r.remove("password"); } else { r.insert("password".into(), password.into()); } }
+        self.book = known; self.seen = None; Ok(())
+    }
     /// Replaces one sheet with what the app shows, keeping edits made in the file meanwhile.
     pub fn put(&mut self, n: &str, rows: &[V]) -> Result<()> {
         let base = self.book.get(n).cloned().unwrap_or_default(); let mut mine = Rows::new(); let mut order = vec![];
@@ -133,4 +141,16 @@ mod tests {
         let r = s.rows("Hosts"); assert_eq!((r[0]["name"].as_str(), r[0]["notes"].as_str()), ("renamed", "by hand")); assert_eq!(r.len(), 2); assert_eq!(r[1]["name"], "third");
         fs::write(&p, b"broken").unwrap(); assert!(Store::open(p).unwrap().rows("Hosts").len() >= 2);
     }
+    #[test] fn saving_a_password_does_not_delete_a_row_added_by_hand() {
+        let d = std::env::temp_dir().join(new_id()); let p = d.join("hosts.xlsx"); let mut app = Store::open(p.clone()).unwrap();
+        app.put("Hosts", &[json!({"id":"a","name":"lab"})]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        Store::open(p.clone()).unwrap().put("Hosts", &[json!({"id":"a","name":"lab"}), json!({"id":"x","name":"by hand"})]).unwrap();
+        app.keep_password("a", "secret").unwrap();
+        app.put("Hosts", &[json!({"id":"a","name":"lab","os":"ubuntu"})]).unwrap();   // the window has not seen the new row
+        let r = app.rows("Hosts"); assert_eq!(r.iter().map(|r| r["name"].as_str()).collect::<Vec<_>>(), ["lab", "by hand"]); assert_eq!((r[0]["password"].as_str(), r[0]["os"].as_str()), ("secret", "ubuntu"));
+    }
 }
+#[cfg(test)]
+#[path = "unit/store.rs"]
+mod unit;

@@ -1,6 +1,6 @@
 //! Files over plain commands, for servers without SFTP ("SCP" in the app). A file is read with cat and written
 //! beside its place first; it takes that place only when every byte arrived, so a cut line never leaves half a file.
-use crate::{Core, files, nonce, ssh::{Conn, quote}};
+use crate::{Core, files, nonce, os, ssh::{Conn, quote}};
 use anyhow::{Result, anyhow, bail};
 use russh::{Channel, ChannelMsg, client};
 use serde_json::{Value as V, json};
@@ -46,7 +46,7 @@ impl Shell<'_> {
         for e in &mut v { if e.link && dirs.contains(&e.name.as_str()) { e.dir = true } }
         Ok((at, v))
     }
-    pub async fn read(&self, p: &str, limit: u64) -> Result<Vec<u8>> { self.run(&format!("head -c {limit} -- {}", quote(p))).await }
+    pub async fn read(&self, p: &str, limit: u64) -> Result<Vec<u8>> { self.run(&format!("p={}; [ -f \"$p\" ] || {{ echo 'That is not a regular file' >&2; exit 1; }}; head -c {limit} -- \"$p\"", quote(p))).await }
 
     /// Sends bytes to `script`, which reads them on its input. The script's exit code says whether it worked.
     async fn feed<R: tokio::io::AsyncRead + Unpin>(&self, script: &str, mut from: R, mut step: impl FnMut(u64)) -> Result<()> {
@@ -79,8 +79,9 @@ impl Shell<'_> {
     pub async fn put(&self, from: PathBuf, dir: String) -> Result<u32> {
         let name = from.file_name().ok_or(anyhow!("no name"))?.to_string_lossy().into_owned(); let to = files::join(&dir, &name); let m = fs::metadata(&from).await?;
         files::check(self.core)?;
-        if m.is_dir() { #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let q = quote(&to); let _ = self.run(&format!("[ -d {q} ] || {{ mkdir -p -- {q} && chmod {:o} {q}; }}", m.permissions().mode() & 0o777 | 0o700)).await?; } let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { if let Err(x) = fs::metadata(e.path()).await { if x.kind() == std::io::ErrorKind::NotFound { continue } return Err(x.into()) } n += Box::pin(self.put(e.path(), to.clone())).await? } return Ok(n) }
+        if m.is_dir() { let q = quote(&to); let _ = self.run(&format!("[ -d {q} ] || {{ mkdir -p -- {q} && chmod {:o} {q}; }}", files::usual(&m) & 0o777 | 0o700)).await?; let mut n = 0; let mut d = fs::read_dir(&from).await?; while let Some(e) = d.next_entry().await? { if let Err(x) = fs::metadata(e.path()).await { if x.kind() == std::io::ErrorKind::NotFound { continue } return Err(x.into()) } n += Box::pin(self.put(e.path(), to.clone())).await? } return Ok(n) }
         #[cfg(unix)] let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode() & 0o777) };
+        #[cfg(not(unix))] let mode = None;
         let mut t = Instant::now(); let (core, len, mut n) = (self.core, m.len(), 0);
         let r = self.feed(&Self::receive(&to, len, mode), fs::File::open(&from).await?, |k| { n = k; files::progress(core, &name, true, k, len, &mut t, false) }).await;
         files::progress(core, &name, true, n, len, &mut t, true); r.map(|_| 1)
@@ -88,7 +89,7 @@ impl Shell<'_> {
     pub async fn take(&self, from: String, to: &Path) -> Result<()> {
         let m = self.stat(&from).await?.ok_or(anyhow!("That file or folder does not exist"))?; files::check(self.core)?;
         if m.dir { fs::create_dir_all(to).await?; files::keep_mode(to, m.mode | 0o700).await; let mut seen = std::collections::HashSet::new(); for e in self.list(&from).await?.1 { if e.name.contains('/') || e.name == ".." || e.special || e.link && e.dir { continue }
-            let mut at = to.join(&e.name); if !seen.insert(e.name.to_lowercase()) { at = files::free(to, &e.name) }
+            let name = os::file_name(&e.name); let mut at = to.join(&name); if !seen.insert(name.to_lowercase()) { at = files::free(to, &name) }
             if let Err(x) = Box::pin(self.take(files::join(&from, &e.name), &at)).await { if !(e.link || e.name.contains('\u{fffd}')) { return Err(x) } } } return Ok(()) }
         self.run(&format!("[ -f {} ] || {{ echo 'That is not a regular file' >&2; exit 1; }}", quote(&from))).await?;
         let name = files::base(&from).to_string(); let part = to.with_file_name(files::beside(&to.file_name().ok_or(anyhow!("no name"))?.to_string_lossy(), &format!(".{}.part", &nonce()[..6])));

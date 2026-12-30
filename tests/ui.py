@@ -25,6 +25,17 @@ shots=pathlib.Path(os.environ.get('SHOTS',T)); shots.mkdir(exist_ok=True)
 try:
   with sync_playwright() as p:
     b=p.chromium.launch(channel='chromium'); c=b.new_context(viewport=dict(width=1180,height=740),permissions=['clipboard-read','clipboard-write'],color_scheme='dark'); g=c.new_page(); errs=[]; g.on('pageerror',lambda e:(errs.append(str(e)),print('   pageerror',e))); g.on('console',lambda m:(errs.append(m.text),print('   console',m.text[:300])) if m.type=='error' else None)
+    wire=[]  # file reads asked of the core and their answers, printed when the editor does not open
+    def watch(ws):
+        ask={}
+        def sent(f):
+            if isinstance(f,str) and '"cmd":"read"' in f: m=json.loads(f); ask[m.get('n')]=time.time(); wire.append(('asked',m['a'].get('path'),m['a'].get('root')))
+        def got(f):
+            if isinstance(f,str) and f.startswith('{'):
+                m=json.loads(f)
+                if m.get('re') in ask: wire.append(('answered after %.1fs'%(time.time()-ask.pop(m['re'])),str(m.get('error') or 'ok')[:200]))
+        ws.on('framesent',sent); ws.on('framereceived',got)
+    g.on('websocket',watch)
     g.goto('http://127.0.0.1:2398/?port=2399'); g.wait_for_function('window.ui'); g.add_style_tag(content='body{background:linear-gradient(170deg,#183F5E,#2C8C86 52%,#7A3E57)!important}')
     txt=lambda i=None: g.evaluate('i=>ui.text(i??undefined)',i)
     def see(t,ms=9000,i=None):
@@ -75,13 +86,15 @@ try:
     # root
     ent('clear'); time.sleep(.4); g.keyboard.type('sudo su'); g.keyboard.press('Enter'); ok('typing sudo su asks for the password in a window',until(lambda:'Become root on' in g.inner_text('#sheet'))); g.fill('#pw','wrong'); g.click('#ok'); ok('wrong password asks again',until(lambda:'Not accepted' in g.inner_text('#sheet'),12000)); g.fill('#pw',PW); g.check('#sv'); g.screenshot(path=str(shots/'2-root.png')); g.click('#ok')
     ok('root terminal',see('root@')); ok('shows sudo su, not the helper name','become_root' not in txt() and '$ sudo su' in txt() and '777' not in txt(),txt()[-300:] if 'become_root' in txt() else ''); ent('clear; id -u; cd /root/sconly; cat f'); ok('works as root',see('secret-root')); ok('a root tab keeps a plain name',until(lambda:g.evaluate('()=>String(ui.active.uid)==="0"')) and g.locator('#tabs .rt').count()==0); ok('files switch to root and follow',until(lambda:g.input_value('#pi').endswith('/root/sconly') and '\nf' in '\n'+side())); ok('password never on screen',PW not in txt())
-    g.dblclick('.file:has-text("f")'); ok('root file opens in the editor',until(lambda:g.input_value('#tx')=='secret-root\n')); g.fill('#tx','changed by app\n'); g.screenshot(path=str(shots/'3-editor.png')); g.click('#ok'); ok('saved as root, owner and mode kept',until(lambda:pathlib.Path('/root/sconly/f').read_text()=='changed by app\n') and sh('stat -c "%U %a" /root/sconly/f').stdout.strip()=='root 600')
+    until(lambda:g.locator('#fp .file').count()==1); time.sleep(1); g.evaluate('''()=>{const t0=performance.now(),L=window.seen=[],at=()=>Math.round(performance.now()-t0);
+      for(const n of ['pointerdown','pointerup','click','dblclick'])document.addEventListener(n,e=>L.push([at(),n,e.detail,(e.target.closest('[data-f]')?.dataset.f)??e.target.id??e.target.tagName]),true);
+      new MutationObserver(()=>L.push([at(),'list redrawn'])).observe(document.getElementById('files'),{childList:true})}'''); g.dblclick('.file:has-text("f")'); opened=until(lambda:g.input_value('#tx',timeout=500)=='secret-root\n'); ok('root file opens in the editor',opened,'' if opened else {'events':g.evaluate('()=>window.seen.slice(-14)'),'reads':wire[-4:],'path':g.input_value('#pi'),'files':g.locator('#files .file').all_inner_texts()[:12],'sheet':g.inner_text('#sheet')[:300] if g.is_visible('#sheet') else None,'toast':g.inner_text('#toast') if g.is_visible('#toast') else None,'at':g.evaluate("()=>{const f=[...document.querySelectorAll('.file')].find(x=>x.textContent.includes('f')); if(!f) return 'no .file with f'; const r=f.getBoundingClientRect(); const e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2); return [f.outerHTML.slice(0,200), r.x, r.y, r.width, e&&e.outerHTML.slice(0,200)]}")}); g.fill('#tx','changed by app\n'); g.screenshot(path=str(shots/'3-editor.png')); g.click('#ok'); ok('saved as root, owner and mode kept',until(lambda:pathlib.Path('/root/sconly/f').read_text()=='changed by app\n') and sh('stat -c "%U %a" /root/sconly/f').stdout.strip()=='root 600')
     g.dblclick('.file:has-text("f")'); until(lambda:g.is_visible('#tx')); time.sleep(1.1); pathlib.Path('/root/sconly/f').write_text('someone else\n'); g.fill('#tx','mine\n'); g.click('#ok'); ok('a file changed meanwhile is not overwritten',until(lambda:'Someone changed' in g.inner_text('#mm')) and pathlib.Path('/root/sconly/f').read_text()=='someone else\n'); g.click('#cl'); g.click('#cl')
     ent('exit'); ok('exit goes back to your user, files too',until(lambda:g.evaluate('()=>String(ui.active.uid)!=="0"')) and until(lambda:'note.txt' in side()))
     ent('clear; touch made-by-shell'); ok('file list shows a file made in the terminal',until(lambda:'made-by-shell' in side(),4000)); ent('unlink made-by-shell'); ok('and when it is gone',until(lambda:'made-by-shell' not in side(),4000))
     # split on the same connection, saved sudo password
     g.click('[data-t=right]'); ok('split right opens a second terminal without a new login',until(lambda:g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length==2')) and int(sh("pgrep -cf 'sshd.*scask@'").stdout or 0)>=1); see('scask@'); become(); ok('Become root uses the saved password without asking',see('root@') and not g.is_visible('#sheet'))
-    ent('clear; echo pod is STUCK, error on 10.42.3.8; whoami'); see('root'); time.sleep(.3); ok('own word and built-in colors',g.evaluate("()=>document.querySelectorAll('.pane.on .xterm-decoration').length")>=3)
+    ent('clear; echo pod is STUCK, error on 10.42.3.8; whoami'); see('root'); ok('own word and built-in colors',until(lambda:g.evaluate("()=>document.querySelectorAll('.pane.on .xterm-decoration').length")>=3))
     r=g.evaluate("()=>{const r=document.querySelector('.grip').getBoundingClientRect();return [r.x+3,r.y+200]}"); w0=g.evaluate('()=>ui.active.term.cols'); g.mouse.move(*r); g.mouse.down(); g.mouse.move(r[0]-150,r[1],steps=6); g.mouse.up(); time.sleep(.4); ok('dragging the bar resizes',g.evaluate('()=>ui.active.term.cols')>w0+10)
     g.screenshot(path=str(shots/'4-main.png'))
     # Vim
@@ -105,13 +118,13 @@ try:
     back=http.server.ThreadingHTTPServer(('127.0.0.1',2395),functools.partial(Q,directory=str(T/'up'))); threading.Thread(target=back.serve_forever,daemon=True).start()
     srv('tunnel'); 
     def tun(kind,port,to=''): g.select_option('#tk',kind); g.select_option('#th',label='k8s-master-1'); g.fill('#ta',port); to and g.fill('#tb2',to); g.click('#tadd'); until(lambda:'up' in g.inner_text('#toast')); time.sleep(.3)
-    tun('Local','2394','127.0.0.1:2395'); ok('local tunnel','x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2394/a/').stdout); tun('SOCKS','2393'); ok('SOCKS tunnel','x.bin' in sh('curl -s --noproxy "" --socks5-hostname 127.0.0.1:2393 http://127.0.0.1:2395/a/').stdout); tun('Remote','2390','127.0.0.1:2395'); ok('remote tunnel','x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2390/a/').stdout); g.screenshot(path=str(shots/'5-tunnels.png'))
+    tun('Local','2394','127.0.0.1:2395'); ok('local tunnel',until(lambda:'x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2394/a/').stdout)); tun('SOCKS','2393'); ok('SOCKS tunnel',until(lambda:'x.bin' in sh('curl -s --noproxy "" --socks5-hostname 127.0.0.1:2393 http://127.0.0.1:2395/a/').stdout)); tun('Remote','2390','127.0.0.1:2395'); ok('remote tunnel',until(lambda:'x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2390/a/').stdout)); g.screenshot(path=str(shots/'5-tunnels.png'))
     g.click('#lb input[data-i="0"]'); ok('tunnel off closes the port',until(lambda:sh('curl -s --noproxy "*" http://127.0.0.1:2394/').returncode==7)); g.keyboard.press('Escape')
     # many
     srv(); g.click('#rm0'); g.fill('#mc','id -un; hostname'); 
     while g.locator('.picks input:checked').count(): g.locator('.picks input:checked').first.click()
     for x in ('k8s-master-1','free'): g.check(f'.picks label:has-text("{x}") input')
-    g.check('#mr0'); g.click('#sheet #ok'); ok('run on many servers as root',until(lambda:g.inner_text('#mr').count('root')==2)); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
+    g.check('#mr0'); g.click('#sheet #ok'); did=until(lambda:g.inner_text('#mr').count('root')==2,20000); ok('run on many servers as root',did,'' if did else repr(g.inner_text('#mr')[:900])); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
     # local terminal
     mac(); until(lambda:g.evaluate('()=>ui.active.live')); ent('cd /etc; echo local-$((1+1))'); ok('local terminal',see('local-2')); ok('local files follow',until(lambda:g.input_value('#pi').endswith('/etc')))
     # lost and changed
@@ -122,7 +135,7 @@ try:
     g.emulate_media(color_scheme='light'); g.click('#left [data-t=gear]'); g.click('[data-v=light]'); time.sleep(.3); g.screenshot(path=str(shots/'7-light.png')); g.click('[data-v=dark]'); g.click('#pd'); srv()
     ids=g.evaluate('()=>ui.tabs().length'); 
     while g.locator('.tab [data-x],.nm [data-c]').count():
-        g.locator('.tab [data-x],.nm [data-c]').first.click(force=True); time.sleep(.15)
+        g.locator('.tab [data-x],.nm [data-c]').first.evaluate('b=>b.click()'); time.sleep(.15)   # a narrow tab hides its close button
         if g.is_visible('#sheet .warn'): g.click('#sheet .warn')
     ok('closing every tab ends every connection',until(lambda:sh("pgrep -f 'sshd.*sc(free|none)'").stdout=='' ),sh("pgrep -af 'sshd.*sc'").stdout[:200]); g.screenshot(path=str(shots/'8-empty.png')); ok('no errors in the window',not errs,str(errs[:3])); b.close()
 finally:

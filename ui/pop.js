@@ -2,6 +2,7 @@
 import {api, quick, native, start, listen} from './api.js';
 import {attach, BUILT_IN, COLORS} from './highlight.js';
 import {smartScroll} from './scroll.js';
+import {WIN, winKey} from './win.js';
 
 const $ = x => document.getElementById(x), id = +new URLSearchParams(location.search).get('id');
 // What a terminal answers by itself. The main window already does, so this one stays quiet.
@@ -31,6 +32,9 @@ if (!seed) close(); else {
     const q = $('ask'); q.hidden = false; q.querySelector('span').textContent = `Paste ${n} lines into ${seed.name}?`; const done = ok => { q.hidden = true; if (ok) term.paste(clean); term.focus() }; $('yes').onclick = () => done(true); $('no').onclick = () => done(false); $('yes').focus() };
   term.textarea.addEventListener('paste', e => { e.preventDefault(); e.stopImmediatePropagation(); paste(e.clipboardData?.getData('text/plain')) }, true);
   addEventListener('contextmenu', e => { e.preventDefault(); api('clipboard').then(paste, () => {}) });
+  // Windows has no menu bar with shortcuts, so the keys are read here.
+  if (WIN) term.attachCustomKeyEventHandler(e => { const k = e.type === 'keydown' && winKey(e); if (!k || k === 'paste') return !k; const s = term.getSelection(); if (k === 'copy-some' && !s) return true; e.preventDefault();
+    if (k.startsWith('copy')) { if (s) { navigator.clipboard?.writeText(s).catch(() => {}); term.clearSelection() } } else if (k === 'close') close(); else if (/^(bigger|smaller|normal)$/.test(k)) size(k); return false });
   term.focus(); addEventListener('focus', () => term.focus());
   window.popup = {term, paste};
 }

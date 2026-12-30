@@ -97,7 +97,7 @@ main{gap:3px}#tb{min-height:24px;height:24px;gap:6px;container-type:inline-size}
 #drop{position:absolute;z-index:8;left:50%;bottom:16px;transform:translateX(-50%);padding:16px 34px;border-radius:10px;border:2px dashed var(--acc);background:var(--panel);font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.4)}#drop.on{background:var(--fillb);color:#fff}
 #page{position:fixed;inset:0;padding:4px;background:var(--panel);z-index:15;display:grid;grid-template-columns:176px minmax(0,1fr);gap:4px}#page nav{padding:5px 8px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}#page nav h2{margin:8px 8px 10px;font-size:17px}#pn button{display:flex;align-items:center;gap:9px;width:100%;height:30px;padding:0 9px;border-radius:6px;margin-bottom:1px}#pn .on{background:var(--sel);font-weight:600}
 #pm{display:flex;flex-direction:column;border-radius:10px;background:var(--panel);border:1px solid var(--line);overflow:hidden}#pm header{flex:none;display:flex;align-items:center;justify-content:space-between;padding:12px 20px 8px}#pm header h2{margin:0;font-size:17px}#pg{flex:1;overflow:auto;padding:4px 20px 24px;scrollbar-width:thin}#pg>*{max-width:660px}#pg h4{margin:18px 2px 6px}
-.card{border-radius:10px;background:var(--fill);overflow:hidden}.card.pad{padding:12px}.line{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px 12px;border-top:1px solid var(--line)}.card>.line:first-child{border-top:0}.line>span{flex:1}.line .seg{flex:none;min-width:240px}.seg button{white-space:nowrap}.line .field{width:230px;flex:none}.line input[type=range]{width:180px;accent-color:var(--fillb)}.num{width:30px;text-align:right;font-variant-numeric:tabular-nums}.note{margin:0;padding:8px 12px 11px;color:var(--soft);font-size:13px}#pg>.note{padding:0 2px 10px}
+.card{border-radius:10px;background:var(--fill);overflow:hidden}.card.pad{padding:12px}.line{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px 12px;border-top:1px solid var(--line)}.card>.line:first-child{border-top:0}.line>span{flex:1}.line .seg{flex:none;min-width:240px}.line .seg button{flex:1 0 auto}.seg button{white-space:nowrap}.line .field{width:230px;flex:none}.line input[type=range]{width:180px;accent-color:var(--fillb)}.num{width:30px;text-align:right;font-variant-numeric:tabular-nums}.note{margin:0;padding:8px 12px 11px;color:var(--soft);font-size:13px}#pg>.note{padding:0 2px 10px}
 .schs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.sch{padding:9px 11px;border-radius:10px;border:2px solid var(--line)}.sch.on{border-color:var(--acc)}.sch code{display:block;pointer-events:none}.sch small{display:block;margin-top:4px}
 .sq{flex:none;width:26px;height:22px;border-radius:6px;background:var(--c);border:1px solid var(--line)}.chipw{padding:1px 6px;border-radius:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cols.in{margin:0;padding:0 12px 11px}.any{position:relative;width:28px;height:28px;border-radius:6px;border:3px solid transparent;background:var(--c,conic-gradient(#FF8A80,#F2C14E,#5FD38A,#67D4E8,#7DB8FF,#FF8AC4,#FF8A80)) padding-box;cursor:pointer}.any[aria-pressed=true]{border-color:var(--ink)}.any input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .duo{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;margin-bottom:8px}.duo .seg{width:180px}.duo .opt{gap:7px}.words .word{border-radius:0}#pg .words{gap:0;border-radius:10px;overflow:hidden;max-width:660px}#pg .words small{padding:10px 12px}#pg .words .word small{padding:0}.two2{display:grid;grid-template-columns:1fr 1fr;gap:7px}.word{padding:5px 6px 5px 12px}
@@ -445,8 +445,8 @@ body.nofiles :is(#fp,#fg){display:none!important}
 #lb .gridv .srv .btn:last-of-type{right:4px}
 #lb .gridv .srv:is(:hover,.on) b{padding-right:54px}
 /* each part of a path shortens with an ellipsis instead of being cut mid-word */
-.cr button{flex:0 1 auto;min-width:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cr .last{flex-shrink:.15}
+.cr button{flex:0 7 auto;min-width:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cr .last{flex-shrink:1}.cr button:first-child,.cr button[data-d$=":"],.cr i{flex:none}.who:empty{display:none}
 /* Find floats over the top right of its terminal */
 .pane .fb{position:absolute;z-index:4;top:6px;right:10px;max-width:calc(100% - 16px);align-items:center;padding:5px;border-radius:10px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.3)}
 .pane .fb .field{flex:0 1 180px;width:180px;min-width:60px}
@@ -483,7 +483,7 @@ body.nofiles :is(#fp,#fg){display:none!important}
 .fcols,#fp .file{display:grid!important;grid-template-columns:14px minmax(0,1fr) 54px 66px;gap:6px;align-items:center}
 .fcols{flex:none;padding:3px 6px 2px;font-size:11px;color:var(--soft);border-bottom:1px solid var(--line)}
 #fp .sz,.fcols .sz{text-align:right}
-.perm{font:10px/13px ui-monospace,"SF Mono",Menlo,monospace;color:var(--soft);white-space:nowrap}
+.noperm .perm{visibility:hidden}.perm{font:10px/13px ui-monospace,"SF Mono",Menlo,monospace;color:var(--soft);white-space:nowrap}
 @container(min-width:400px){.fcols,#fp .file{grid-template-columns:14px minmax(0,1fr) 54px 66px 92px}}
 @container(max-width:309px){.fcols .tm{display:none}}
 @container(max-width:399px){#fp .tm,.fcols .tm{display:none!important}}
@@ -739,6 +739,15 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 #pd{background:#ff5f57}#pmin{background:#febc2e}#pmax{background:#28c840}
 #pd::before{content:'\00d7'}#pmin::before{content:'\2212'}#pmax::before{content:'+'}
 #page .wbtns:hover button,#page .wbtns button:focus-visible{color:rgba(0,0,0,.6)}
+/* On Windows they are Windows' own: minimize, maximize, close, flat, in the top right corner. */
+:root.win #page .wbtns{position:absolute;top:0;right:0;z-index:2;gap:0;padding:0}
+:root.win #page .wbtns button{width:40px;height:30px;border-radius:0;background:none;box-shadow:none;color:var(--ink);font:12px/30px "Segoe UI Symbol",system-ui,sans-serif;text-align:center}
+:root.win #pmin{order:1}:root.win #pmax{order:2}:root.win #pd{order:3}
+:root.win #pmax::before{content:'\25a1'}:root.win #pd::before{content:'\2715'}
+:root.win #page .wbtns button:hover,:root.win #page .wbtns button:focus-visible{color:var(--ink);background:var(--fill)}
+:root.win #page .wbtns #pd:hover{color:#fff;background:#c42b1c}
+:root.win #page header{padding-right:128px}
+:root.win #page.min nav{padding-right:128px}:root.win #page.min .wbtns{top:50%;transform:translateY(-50%)}
 #page.min{resize:none;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr)}
 #page.min #pm,#page.min #pn{display:none}
 #page.min nav{display:flex;align-items:center;gap:10px;padding:0 12px;border:0}
@@ -778,7 +787,7 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 /* the Kubernetes kind list keeps room for its scroll bar, so the counts are not cut */
 .kside{scrollbar-width:thin;scrollbar-gutter:stable}@media(max-width:759px){#kube{scrollbar-gutter:stable}}
 /* a long user name gives way before the server's name does, in the file side bar and SFTP */
-#fn{min-width:64px}.sp header .whom{min-width:140px}#fp .who,.sp header .who{flex:0 1 auto;min-width:0}#fp .who button,.sp header .who button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#fp .who button.r,.sp header .who button.r{flex:none}
+#fn{min-width:28px}#fx{flex:none}#who button{min-width:38px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sp header .whom{min-width:140px}#fp .who,.sp header .who{flex:0 1 auto;min-width:0}#fp .who button,.sp header .who button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#fp .who button.r,.sp header .who button.r{flex:none}
 /* the key type reads in full */
 .form>div:has(>label>#kt2){grid-template-columns:2fr 3fr}
 @media(max-width:700px){#tabs>.tab.split{min-width:146px!important;max-width:170px!important;flex-basis:160px!important}}
@@ -789,6 +798,8 @@ code{overflow-wrap:anywhere}.word>*{min-width:0;overflow-wrap:anywhere}
 #tl .px{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:14px;opacity:.45}#tl .pr:hover .px{opacity:.8}#tl .px:hover{opacity:1;background:color-mix(in srgb,currentColor 16%,transparent)}
 .pane:has(.away) .pname{z-index:7;opacity:1}
 #xf{max-height:34vh;overflow-y:auto}
+/* Windows keeps its own title bar, so nothing makes room for the Mac's three buttons. */
+:root.win #tb{padding-left:8px}
 </style><div id="menu" hidden></div><div id="pop" hidden></div><div id="shade"><div id="sheet" role="dialog" aria-modal="true"></div></div><div id="chip"></div><div id="size"></div><div id="toast" role="status"></div>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>

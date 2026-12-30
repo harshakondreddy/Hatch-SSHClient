@@ -1,0 +1,7 @@
+{
+  "mainBinaryName": "Hatch",
+  "app": {
+    "windows": [{ "label": "main", "create": false, "title": "Hatch", "width": 1180, "height": 740, "minWidth": 640, "minHeight": 400, "dragDropEnabled": true }]
+  },
+  "bundle": { "targets": ["nsis"], "icon": ["icons/icon.ico", "icons/icon.png"], "windows": { "nsis": { "installMode": "currentUser" } } }
+}

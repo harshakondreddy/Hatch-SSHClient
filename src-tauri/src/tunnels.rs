@@ -40,6 +40,7 @@ pub async fn link(core: &Arc<Core>, host: &str, url: &str) -> Result<V> {
     let id = format!("link:{host}:{name}:{port}");
     // Connected before the list of tunnels is locked: closing any terminal needs that list.
     let ready = if core.tunnels.lock().await.get(&id).and_then(|r| r.port).is_some() { None } else { let h = core.host(host)?; let c = ssh::get(core, &h).await?; Some((h, c)) };
+    let _held = ready.as_ref().map(|(_, c)| ssh::hold(c));   // a terminal closing meanwhile leaves it up
     let mut all = core.tunnels.lock().await;
     let local = match all.get(&id).and_then(|r| r.port) { Some(p) => p, None => {
         let (h, c) = match ready { Some(x) => x, None => bail!("The tunnel was just closed. Click the link again") };
@@ -60,13 +61,16 @@ pub async fn set(core: &Arc<Core>, id: &str, on: bool) -> Result<V> {
     let turn = { let mut t = lock(&core.turns); let n = t.entry(id.to_string()).or_default(); *n += 1; *n };
     let old = core.tunnels.lock().await.remove(id); if let Some(r) = old { if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } if !on { ssh::release(core, &r.host).await } } if !on { return Ok(V::Null) }
     let row = lock(&core.store).rows("Tunnels").into_iter().find(|r| r["id"] == id).context("That tunnel is gone")?; let g = |k: &str| row.get(k).cloned().unwrap_or_default();
-    let host = core.host(&g("host"))?; let c = ssh::get(core, &host).await?; let port: u16 = g("local").rsplit(':').next().unwrap_or("").parse().context("The local port is not a number")?; let kind = g("kind");
+    let host = core.host(&g("host"))?; let c = ssh::get(core, &host).await?; let _held = ssh::hold(&c); let port: u16 = g("local").rsplit(':').next().unwrap_or("").parse().context("The local port is not a number")?; let kind = g("kind");
     let r = if kind == "Remote" { let (h, p) = target(&g("target"))?; let mut tries = 0; let got = loop { match c.h.tcpip_forward("127.0.0.1", port as u32).await { Ok(x) => break x, Err(_) => { if lock(&core.turns).get(id) != Some(&turn) { return Ok(V::Null) } if tries == 5 { bail!("{} did not allow port {port}", host.name) } tries += 1; tokio::time::sleep(std::time::Duration::from_millis(200)).await } } }; let real = if port == 0 { got } else { port as u32 }; lock(&c.forwards).insert(real, (h, p)); Running { host: host.id, task: None, remote: Some((c, real)), port: None } }
     else { // A switch flicked off and on again may still find the listener of its earlier turn for a moment.
-        let mut tries = 0; let l = loop { match TcpListener::bind(("127.0.0.1", port)).await { Ok(l) => break l, Err(_) => { if lock(&core.turns).get(id) != Some(&turn) { return Ok(V::Null) } if tries == 10 { bail!("Port {port} is already in use on this Mac") } tries += 1; tokio::time::sleep(std::time::Duration::from_millis(100)).await } } };
+        let mut tries = 0; let l = loop { match TcpListener::bind(("127.0.0.1", port)).await { Ok(l) => break l, Err(_) => { if lock(&core.turns).get(id) != Some(&turn) { return Ok(V::Null) } if tries == 10 { bail!("Port {port} is already in use on {}", crate::os::HERE) } tries += 1; tokio::time::sleep(std::time::Duration::from_millis(100)).await } } };
         let to = if kind == "SOCKS" { None } else { Some(target(&g("target"))?) };
         let task = serve(core, id, &host, l, c, to); Running { host: host.id, task: Some(task), remote: None, port: None } };
     let mut all = core.tunnels.lock().await;
     if lock(&core.turns).get(id) != Some(&turn) { drop(all); if let Some(t) = r.task { t.abort() } if let Some((c, p)) = r.remote { lock(&c.forwards).remove(&p); let _ = c.h.cancel_tcpip_forward("127.0.0.1", p).await; } ssh::release(core, &r.host).await; return Ok(V::Null) }
     all.insert(id.into(), r); Ok(V::Null)
 }
+#[cfg(test)]
+#[path = "unit/tunnels.rs"]
+mod unit;

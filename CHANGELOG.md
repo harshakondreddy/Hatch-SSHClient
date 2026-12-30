@@ -1,5 +1,35 @@
 # Changes
 
+## Unreleased
+
+- Fixed, on the Mac too: with "sudo su", the first output of a command run as root could be lost. "Run on many servers" then showed part of the result, and on a server without SFTP a file could open empty or cut short.
+- Fixed, on the Mac too: a rename, new folder, delete, upload or copy now goes to the folder and user chosen when it was asked, even if the list has moved on.
+- Fixed, on the Mac too: a file or a save that answered late could replace what was opened meanwhile, or overwrite another file's editor.
+- Fixed, on the Mac too: an upload could lose both the old and the new file if the server's rename did not answer. Large downloads on slow links no longer give up after 10 seconds.
+- Fixed, on the Mac too: saving a typed password could delete a server just added in the spreadsheet by hand.
+- Fixed, on the Mac too: a tunnel switched off or removed while connecting no longer shows as up, and a double-click on the SFTP copy arrows queues the files once.
+- Windows: with Command Prompt or WSL as This PC, "Go here in the terminal" and inserted paths are written for that shell.
+- Windows: files on This PC no longer show made-up permission numbers, and the Local terminal choice in Settings looks like the other choices.
+- Fixed, on the Mac too: a slow folder listing that arrived after a newer one replaced it behind the screen. Clicks on the files then did nothing, and an upload or new file could go to the other folder.
+- Fixed, on the Mac too: in a narrow window the user and root switch above the file list was cut to "r...".
+- Windows: the two color schemes named after the Mac are shown as Soft Dark and Soft Light.
+- Windows: the log of a running session no longer shows as 0 B, and counts toward the space limit.
+- In a narrow window the drive letter in the SFTP path is no longer cut off, and the path arrows no longer draw over the names.
+- The empty pill next to the close button of This PC's file panel is gone.
+- Windows: the Settings panel has Windows' own minimize, maximize and close buttons at the top right, and Settings > Files and data can make This PC open Command Prompt or WSL in place of PowerShell.
+- The bottom bar no longer shows `NaN%` memory or `NaN B/s` for a server that does not report them the Linux way. On Windows the default terminal font is named for what it is, Cascadia Mono.
+- Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.
+- Fixed, on the Mac too: running a command on a jump host and a server behind it at once could end the second with "Disconnected".
+- Fixed, on the Mac too: unusual output from a server could make a session log use more and more memory.
+- Fixed, on the Mac too: a double-click on "Add" or "Add and start" could save a snippet or a tunnel twice.
+- Fixed, on the Mac too: four switches and fields in Settings had no name for screen readers.
+- Fixed: the empty Tunnels screen showed "${here}" instead of the computer's name.
+- Fixed: "Match Windows" was cut off in the theme choice.
+- Fixed: saving while Excel had hosts.xlsx open showed a bare Windows error number. It now says to close it there.
+- Fixed: downloading a file named like a Windows device (COM¹, LPT²) is renamed, as the others are.
+- Fixed, on the Mac too: opening a named pipe or other special file in the editor hung instead of saying it is not a regular file.
+- Fixed: a change that finished saving after you had left the Servers screen could raise an error in the window.
+
 ## 0.4.6
 
 - With many tabs, a terminal dragged out of a split onto the right of the top bar becomes its own tab. It could go into a tab that was scrolled out of sight.

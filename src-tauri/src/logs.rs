@@ -57,7 +57,7 @@ impl Log {
                         b'C' => for _ in 0..n.max(1).min(self.line.len()) { self.at = ahead(&self.line, self.at) },
                         b'D' => for _ in 0..n.max(1).min(self.line.len()) { self.at = back(&self.line, self.at) },
                         b'P' => { let mut e = self.at; for _ in 0..n.max(1).min(self.line.len()) { e = ahead(&self.line, e) } if self.at < e { self.line.drain(self.at..e); } }
-                        b'@' => { if self.at <= self.line.len() { for _ in 0..n.clamp(1, 512) { self.line.insert(self.at, b' ') } } }
+                        b'@' => { if self.at <= self.line.len() { for _ in 0..n.clamp(1, 512).min((16usize << 10).saturating_sub(self.line.len())) { self.line.insert(self.at, b' ') } } }
                         _ => {}
                     }
                 } else if p.len() < 64 { p.push(c) },
@@ -75,9 +75,10 @@ impl Log {
 }
 impl Drop for Log { fn drop(&mut self) { if !self.line.is_empty() { self.end_line() } lock(&self.core.logging).remove(&self.id); prune(&self.core); } }
 
-/// (id, size, when last written), oldest first.
+/// (id, size, when last written), oldest first. Each file is asked itself: the folder listing on Windows keeps the old
+/// size of one still being written.
 fn files(core: &Core) -> Vec<(String, u64, SystemTime)> {
-    let mut v: Vec<_> = fs::read_dir(dir(core)).into_iter().flatten().flatten().filter_map(|e| { let id = e.file_name().to_str()?.strip_suffix(".log")?.to_string(); let m = e.metadata().ok()?; Some((id, m.len(), m.modified().ok()?)) }).collect();
+    let mut v: Vec<_> = fs::read_dir(dir(core)).into_iter().flatten().flatten().filter_map(|e| { let id = e.file_name().to_str()?.strip_suffix(".log")?.to_string(); let m = fs::metadata(e.path()).ok()?; Some((id, m.len(), m.modified().ok()?)) }).collect();
     v.sort_by_key(|x| x.2); v
 }
 /// Removes logs that are too old, then the oldest until the rest fit. A log still being written stays.
@@ -135,3 +136,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+#[cfg(test)]
+#[path = "unit/logs.rs"]
+mod unit;

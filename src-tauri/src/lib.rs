@@ -5,6 +5,7 @@ mod hostkeys;
 mod kube;
 mod logs;
 mod merge;
+mod os;
 mod secrets;
 mod shellfs;
 mod ssh;
@@ -21,6 +22,7 @@ use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{Atomi
 use tokio::sync::oneshot;
 
 /// Sends to the interface. Pane number 0 carries events as JSON, other numbers carry terminal output.
+pub use os::open;
 pub type Emit = Arc<dyn Fn(u32, &[u8]) + Send + Sync>;
 pub struct Core {
     pub(crate) emit: Mutex<Emit>,
@@ -29,7 +31,7 @@ pub struct Core {
     pub(crate) logging: Mutex<std::collections::HashSet<String>>, // logs being written
     pub(crate) kube: Mutex<HashMap<String, Arc<ssh::Conn>>>, // the connections of connected clusters
     pub(crate) store: Mutex<store::Store>,
-    awake: Mutex<Option<std::process::Child>>, // keeps the Mac from sleeping while a command runs
+    awake: Mutex<Option<os::Awake>>, // keeps the computer from sleeping while a command runs
     pub(crate) panes: Mutex<HashMap<u32, term::Pane>>,
     pub(crate) conns: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Arc<ssh::Conn>>>>>>,
     pub(crate) tunnels: tokio::sync::Mutex<HashMap<String, tunnels::Running>>,
@@ -43,7 +45,7 @@ pub struct Core {
     asks: Mutex<HashMap<u64, oneshot::Sender<V>>>,
     next: AtomicU64,
 }
-pub(crate) fn nonce() -> String { use std::io::Read; let mut b = [0u8; 12]; std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("random numbers"); b.iter().map(|x| format!("{x:02x}")).collect() }
+pub(crate) fn nonce() -> String { let mut b = [0u8; 12]; os::random(&mut b); b.iter().map(|x| format!("{x:02x}")).collect() }
 pub(crate) fn s<'a>(a: &'a V, k: &str) -> &'a str { a[k].as_str().unwrap_or("") }
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
@@ -62,11 +64,10 @@ fn shown(mut v: V) -> V {
 }
 
 impl Core {
-    /// "caffeinate" ends by itself with the app, and after two hours whatever happens.
     fn awake(&self, on: bool) {
         let mut a = lock(&self.awake);
-        if let Some(mut c) = a.take() { let _ = c.kill(); let _ = c.wait(); }
-        if on && cfg!(target_os = "macos") { *a = std::process::Command::new("/usr/bin/caffeinate").args(["-i", "-t", "7200", "-w", &std::process::id().to_string()]).spawn().ok(); }
+        drop(a.take()); // the one before ends first
+        if on { *a = os::Awake::start(); }
     }
     pub fn new(home: PathBuf, data: PathBuf, emit: Emit) -> Result<Arc<Core>> {
         term::forget_keys(&data);
@@ -92,8 +93,7 @@ impl Core {
     pub(crate) fn setting(&self, k: &str) -> String { lock(&self.store).rows("Settings").iter().find(|r| r["id"] == k).and_then(|r| r.get("value").cloned()).unwrap_or_default() }
     /// Keeps a password typed at the question, when asked to. A server that is not in the list has nowhere to keep it.
     pub(crate) fn remember(&self, host: &str, password: &str) {
-        let mut st = lock(&self.store); let mut rows = st.rows("Hosts"); let Some(r) = rows.iter_mut().find(|r| r["id"] == host) else { return };
-        r.insert("password".into(), password.into()); let rows: Vec<V> = rows.into_iter().map(|r| json!(r)).collect(); let _ = st.put("Hosts", &rows);
+        let _ = lock(&self.store).keep_password(host, password);
     }
     pub(crate) fn host(&self, id: &str) -> Result<ssh::Host> {
         // Typed into the search box: "quick:user@address:port". It is used like a saved server but never saved.
@@ -115,7 +115,7 @@ impl Core {
     pub async fn call(self: &Arc<Self>, cmd: &str, a: V) -> Result<V> {
         let id = a["id"].as_u64().unwrap_or(0) as u32;
         match cmd {
-            "init" => { let r = lock(&self.store).refresh(); let mut v = shown(lock(&self.store).json()); v["home"] = json!(self.home); v["me"] = json!(std::env::var("USER").unwrap_or_default()); v["file"] = json!(lock(&self.store).path); v["version"] = json!(env!("CARGO_PKG_VERSION")); v["keychain"] = json!(!cfg!(target_os = "macos") || cfg!(feature = "keychain")); if let Err(e) = r { v["trouble"] = json!(e.to_string()) } else if let Some(n) = lock(&self.store).note.take() { v["trouble"] = json!(n) } v["up"] = json!(self.tunnels.lock().await.keys().collect::<Vec<_>>()); Ok(v) }
+            "init" => { let r = lock(&self.store).refresh(); let mut v = shown(lock(&self.store).json()); v["home"] = json!(os::shown(&self.home)); v["me"] = json!(os::user().unwrap_or_default()); v["file"] = json!(lock(&self.store).path); v["version"] = json!(env!("CARGO_PKG_VERSION")); v["keychain"] = json!(!cfg!(any(target_os = "macos", windows)) || cfg!(feature = "keychain")); if let Err(e) = r { v["trouble"] = json!(e.to_string()) } else if let Some(n) = lock(&self.store).note.take() { v["trouble"] = json!(n) } v["up"] = json!(self.tunnels.lock().await.keys().collect::<Vec<_>>()); Ok(v) }
             "save" => { let (n, rows) = (s(&a, "sheet").to_string(), a["rows"].as_array().context("no rows")?.clone()); let mut st = lock(&self.store); st.put(&n, &rows)?; Ok(shown(st.json())) }
             "answer" => { if let Some(t) = lock(&self.asks).remove(&a["n"].as_u64().unwrap_or(0)) { let _ = t.send(a["value"].clone()); } Ok(V::Null) }
             "forget" => { lock(&self.typed).remove(s(&a, "host")); self.remember(s(&a, "host"), ""); for k in ["password", "sudo"] { secrets::delete(format!("{}:{k}", s(&a, "host"))).await } Ok(V::Null) }
@@ -126,7 +126,7 @@ impl Core {
                 let r = tokio::select! { r = term::files(self, id, s(&a, "host")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
                 lock(&self.opening).remove(&id); r }
             "open" => { let stop = Arc::new(tokio::sync::Notify::new()); lock(&self.opening).insert(id, stop.clone());
-                let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run"), s(&a, "kube")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
+                let r = tokio::select! { r = term::open(self, id, s(&a, "host"), a["cols"].as_u64().unwrap_or(80) as u16, a["rows"].as_u64().unwrap_or(24) as u16, s(&a, "run"), s(&a, "kube"), s(&a, "shell")) => r, _ = stop.notified() => { ssh::release(self, s(&a, "host")).await; Err(anyhow::anyhow!("Closed")) } };
                 lock(&self.opening).remove(&id); r }
             "kube" => kube::rows(self, &a).await,
             "kube_text" => kube::text(self, &a).await,

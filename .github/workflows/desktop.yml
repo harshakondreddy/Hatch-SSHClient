@@ -1,0 +1,96 @@
+# The installed app used like a person uses it, on a runner's own desktop. It takes the installer the Windows
+# workflow last built on this branch, so it runs in minutes. Screenshots and a video are kept as an artifact.
+name: Windows desktop
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [tests/windows_desktop.py, .github/workflows/desktop.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same x64 installer on an ARM machine runs under Windows' emulation, as it would on an ARM laptop.
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tools
+        run: |
+          pip install playwright==1.63.0 pillow pywinauto imageio-ffmpeg
+          if (-not (Test-Path C:\msys64\usr\bin\pacman.exe)) { choco install msys2 -y --no-progress --params '/InstallDir:C:\msys64 /NoUpdate' }
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed openssh
+        shell: pwsh
+      - name: The latest installer of this branch
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ids = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --branch $env:GITHUB_REF_NAME --event push --limit 15 --json databaseId --jq '.[].databaseId'
+          foreach ($id in $ids) {
+            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir installer 2>$null
+            if ($LASTEXITCODE -eq 0) { Write-Host "installer from run $id"; break }
+          }
+          $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'no installer found' }
+          "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe'))) { throw 'not installed' }
+      # The ARM machines sit on the first-sign-in privacy screen, which covers the whole desktop.
+      # The ARM image starts wsl.exe by itself, in a window that takes the keyboard for a moment: keep it from starting.
+      - name: No WSL windows of the image's own
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name Debugger -Value 'C:\Windows\System32\systray.exe'
+      - name: An empty desktop
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord
+          Get-Process WWAHost, UserOOBEBroker, FirstLogonAnim -ErrorAction SilentlyContinue | Stop-Process -Force
+      # A small Linux, so that WSL as the local terminal is tried too. WSL 1 needs no virtual machine.
+      - name: A Linux for WSL
+        if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz -OutFile alpine.tar.gz
+          wsl.exe --set-default-version 1
+          wsl.exe --import alpine C:\alpine alpine.tar.gz --version 1
+          wsl.exe -e /bin/uname -s
+          if ($LASTEXITCODE -eq 0) { "WSL_OK=1" >> $env:GITHUB_ENV }
+      - name: Use it like a person
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "resolution stays: $_" }
+          python tests/windows_desktop.py (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe')
+      # Small copies in the log, for whoever cannot download the artifact.
+      - name: Small copies of the screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          python -c "import base64,io,pathlib; from PIL import Image
+          for f in sorted(pathlib.Path('shots').glob('*.png')):
+              im = Image.open(f).convert('RGB'); im.thumbnail((1100, 1100)); b = io.BytesIO(); im.save(b, 'JPEG', quality=55); print('IMG', f.stem, base64.b64encode(b.getvalue()).decode())"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-screens-${{ matrix.os }}
+          path: shots/
+          if-no-files-found: ignore

@@ -30,6 +30,10 @@ Each file prints `ok` or `FAIL` for every check and ends with `N checks, M faile
 
 A failure on a busy machine can be a timeout: run that file again alone before changing code. On an 8 GB Mac, run one VM at a time.
 
+## Windows
+
+`windows_desktop.py` (`desktop.yml`) and `windows_install.py` (`install.yml`) drive the installed app and the installer on a runner's desktop. `windows.py` and `windows_app.py` run on Windows only; `windows_sshd.py` and `windows_every.py` also run on Linux. All four run in `.github/workflows/windows.yml`; see [docs/WINDOWS.md](../docs/WINDOWS.md).
+
 ## What each file checks
 
 | File | Checks | Covers |
@@ -38,7 +42,7 @@ A failure on a busy machine can be a timeout: run that file again alone before c
 | `cases.py` | 85 | The longer test list: login, root, terminal, splits, files, colors, tunnels, startup commands, the SFTP screen. |
 | `new.py` | 145 | Server form, SSH keys, typed `user@host`, defaults, themes, many tabs, the file columns, the editor. |
 | `core.py` | 97 | The Rust core: group settings, variables, agent forwarding, telnet, SCP, session logs, new keys, Kubernetes with a stand-in `kubectl`. |
-| `fixes.py` | 14 | Earlier bugs: drop target, uploads over owned files and links, selection across folders. |
+| `fixes.py` | 17 | Earlier bugs: drop target, uploads over owned files and links, selection across folders, late answers from the server, a folder changed while a question was open. |
 | `layout.py` | 8 | Every screen at several window sizes: nothing off screen, overlapping or cut. |
 | `demo.py` | 33 | Open all, multi-select, drag to a group, Reconnect, snippet fill-in, Telnet and SCP from the form. |
 | `review.py` | 24 | Findings from the pre-release reviews. |
@@ -47,6 +51,13 @@ A failure on a busy machine can be a timeout: run that file again alone before c
 | `u6.py` | 16 | Sleeping tabs. |
 | `u7.py` | 21 | Resuming a cut upload or download. |
 | `u8.py` | 23 | A terminal in its own window. |
+| `functional.py` | 94 | Each feature at its edges, over SFTP and SCP: awkward file names, the editor's rules, cancelled transfers, changed host keys, snippets in a real shell, the spreadsheet edited or damaged, nonsense requests. Also runs on Windows. |
+| `e2e.py` | 32 | Whole tasks by clicking and typing, from an empty server list to a restart. Also runs on Windows. |
+| `ux.py` | 70 | The window itself: forms and what they refuse, double-clicks, dialogs and the keyboard, small windows, long names, contrast in both themes, names for screen readers, text never run as a page, the words a Windows user reads, random clicking. Also runs on Windows. |
+| `combos.py` | 108 | Features together: every kind of key with and without a jump host and startup commands, splits with type-in-all and highlight words, every theme, font and text size at three window sizes, a long path in a narrow SFTP pane |
+| `stress.py` | 41 | Pressure: 30 terminals, 50 MB of output, 2000 files (500 on Windows), 400 tunnelled connections, a line cut mid transfer, 2000 servers. Fails if a connection is left open. Also runs on Windows. |
+
+Unit tests: `cargo test` in `src-tauri` (the core; the cases are in `src-tauri/src/unit/`) and `node --test tests/unit.test.mjs` (split layout, highlighting, Windows keys and paths). `functional.py`, `e2e.py` and `stress.py` share `sshd_harness.py`, which starts its own two SSH servers in a temporary folder.
 
 Counts are from 0.4.6 and grow as checks are added.
 

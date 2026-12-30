@@ -1,7 +1,7 @@
 //! The Kubernetes screen, read only: kubectl runs on a server over SSH, or on this Mac with a kubeconfig file or
 //! pasted text. Pasted text goes to kubectl on its input. Only a pod shell or live logs put it in a
 //! private file, for as long as that terminal is open.
-use crate::{Core, lock, merge::Row, s, ssh::{self, Conn, quote}};
+use crate::{Core, lock, merge::Row, os::{self, Quiet}, s, ssh::{self, Conn, quote}};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use russh::ChannelMsg;
@@ -28,30 +28,37 @@ async fn run(core: &Arc<Core>, c: &Row, args: &[&str], text: &str) -> Result<Str
     if code != 0 && (out.trim().is_empty() || out.replace(char::is_whitespace, "").contains("\"items\":[]")) { let e = err.trim(); bail!("{}", if e.is_empty() { format!("kubectl failed on {at} (code {code})") } else { e.chars().take(600).collect() }) }
     Ok(out)
 }
+const KUBECTL: &str = if cfg!(windows) { "kubectl.exe" } else { "kubectl" };
 /// The folder of the kubectl that comes inside the app, so nothing has to be installed.
-pub fn inside() -> Option<std::path::PathBuf> { let d = std::env::current_exe().ok()?.parent()?.to_path_buf(); d.join("kubectl").is_file().then_some(d) }
+pub fn inside() -> Option<std::path::PathBuf> { let d = std::env::current_exe().ok()?.parent()?.to_path_buf(); d.join(KUBECTL).is_file().then_some(d) }
 /// What to add when the cluster did not answer: what kubectl says alone does not tell what to do.
 fn unreachable(err: &str) -> &'static str {
     if !["connection to the server", "Unable to connect", "dial tcp"].iter().any(|x| err.contains(x)) { return "" }
     if ["127.0.0.1", "localhost", "[::1]"].iter().any(|x| err.contains(x)) { return "\n\nThis kubeconfig points to 127.0.0.1, which means the machine it was copied from (k3s does this). Change the server line to that machine's address." }
-    "\n\nThis Mac cannot reach the cluster's address. If it is private, connect the VPN it needs."
+    if cfg!(windows) { "\n\nThis PC cannot reach the cluster's address. If it is private, connect the VPN it needs." } else { "\n\nThis Mac cannot reach the cluster's address. If it is private, connect the VPN it needs." }
 }
 async fn local(core: &Core, source: &str, config: &str, a: &[String], text: &str) -> Result<(String, String, u32, String)> {
     use tokio::io::AsyncWriteExt;
     // An app opened from Finder has a short PATH: add where kubectl and its login helpers usually are.
-    let path = format!("{}:/opt/homebrew/bin:/usr/local/bin:{1}/.local/bin:{1}/bin:{1}/.krew/bin:{1}/google-cloud-sdk/bin", std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()), core.home.display());
-    let kubectl = inside().into_iter().chain(path.split(':').map(Into::into)).map(|d| d.join("kubectl")).find(|p| p.is_file()).ok_or_else(|| anyhow!("kubectl is not installed on this Mac"))?;
-    let mut cmd = tokio::process::Command::new(kubectl); cmd.env("PATH", &path).env("HOME", &core.home).current_dir(&core.home).args(a).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let base = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    let more: &[&str] = if cfg!(windows) { &[".krew\\bin"] } else { &[".local/bin", "bin", ".krew/bin", "google-cloud-sdk/bin"] };
+    let usual: &[&str] = if cfg!(windows) { &[] } else { &["/opt/homebrew/bin", "/usr/local/bin"] };
+    let path = std::env::join_paths(std::env::split_paths(&base).chain(usual.iter().map(Into::into)).chain(more.iter().map(|d| core.home.join(d))))?;
+    let kubectl = inside().into_iter().chain(std::env::split_paths(&path)).map(|d| d.join(KUBECTL)).find(|p| p.is_file()).ok_or_else(|| anyhow!("kubectl is not installed on {}", os::HERE))?;
+    let mut cmd = tokio::process::Command::new(kubectl); cmd.env("PATH", &path).env("HOME", &core.home).current_dir(&core.home).args(a).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).quiet();
+    let mut _held = None; // a file that goes when this look is over
     if source == "paste" {
         if text.is_empty() { bail!("Hatch does not keep pasted kubeconfigs. Edit this cluster and paste it again") }
-        cmd.arg("--kubeconfig=/dev/stdin").stdin(Stdio::piped());
+        // Windows has no /dev/stdin: a private file, removed as soon as kubectl has answered.
+        if cfg!(windows) { let k = crate::term::KeyFile::new(&core.data, text)?; cmd.arg(format!("--kubeconfig={}", k.0.display())).stdin(Stdio::null()); _held = Some(k); }
+        else { cmd.arg("--kubeconfig=/dev/stdin").stdin(Stdio::piped()); }
     } else {
-        let file = if config.is_empty() { "~/.kube/config" } else { config }; let file = file.strip_prefix("~/").map(|r| core.home.join(r)).unwrap_or_else(|| core.home.join(file));
+        let file = if config.is_empty() { "~/.kube/config" } else { config }; let file = file.strip_prefix("~/").map(|r| core.home.join(r)).unwrap_or_else(|| core.home.join(os::path(file)));
         if !file.is_file() { bail!("There is no kubeconfig at {}", file.display()) }
         cmd.arg(format!("--kubeconfig={}", file.display())).stdin(Stdio::null());
     }
     let mut child = cmd.spawn()?; if let Some(mut i) = child.stdin.take() { let t = text.to_string(); tokio::spawn(async move { let _ = i.write_all(t.as_bytes()).await; }); }
-    let o = child.wait_with_output().await?; let mut e = String::from_utf8_lossy(&o.stderr).into_owned(); if !o.status.success() { let e2 = e.trim().lines().last().unwrap_or(""); let more = unreachable(e2); if !more.is_empty() { e = format!("{e2}{more}") } } Ok((owned(o.stdout), e, o.status.code().unwrap_or(1) as u32, "this Mac".into()))
+    let o = child.wait_with_output().await?; let mut e = String::from_utf8_lossy(&o.stderr).into_owned(); if !o.status.success() { let e2 = e.trim().lines().last().unwrap_or(""); let more = unreachable(e2); if !more.is_empty() { e = format!("{e2}{more}") } } Ok((owned(o.stdout), e, o.status.code().unwrap_or(1) as u32, os::HERE.into()))
 }
 /// Only kubectl itself is timed: logging in may be waiting for you.
 async fn within<T>(f: impl Future<Output = Result<T>>) -> Result<T> { tokio::time::timeout(Duration::from_secs(60), f).await.map_err(|_| anyhow!("kubectl did not answer in a minute"))? }
@@ -276,3 +283,6 @@ mod tests {
         assert!(name("-x").is_err() && name("a b").is_err() && name("web-1.shop").is_ok());
     }
 }
+#[cfg(test)]
+#[path = "unit/kube.rs"]
+mod unit;

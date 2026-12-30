@@ -1,0 +1,81 @@
+# A first install of the last built installer on a clean machine: every warning, installer page and question a new
+# user meets, the first start, removing it, and the same for a user who is not an administrator.
+name: Windows fresh install
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [tests/windows_install.py, .github/workflows/install.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same x64 installer on an ARM machine runs under Windows' emulation, as it would on an ARM laptop.
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tools
+        run: pip install pillow pywinauto openpyxl
+      - name: The latest installer of this branch
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ids = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --branch $env:GITHUB_REF_NAME --event push --limit 15 --json databaseId --jq '.[].databaseId'
+          foreach ($id in $ids) {
+            # The newest one is installed; the oldest of these that still has one is what gets upgraded.
+            $dir = if (Test-Path installer) { "older-$id" } else { 'installer' }
+            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir $dir 2>$null
+            if ($LASTEXITCODE -eq 0) { Write-Host "installer from run $id" }
+          }
+          $older = Get-ChildItem older-*/ -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
+          if ($older) { "OLDER=$((Get-ChildItem $older -Recurse -Filter *-setup.exe | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV; Write-Host "older: $older" }
+          $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'no installer found' }
+          "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
+          exit 0   # the runs without an installer are not a failure
+      # The ARM machines sit on the first-sign-in privacy screen, which covers the whole desktop.
+      # The ARM image starts wsl.exe by itself, in a window that takes the keyboard for a moment: keep it from starting.
+      - name: No WSL windows of the image's own
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name Debugger -Value 'C:\Windows\System32\systray.exe'
+      - name: An empty desktop
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord
+          Get-Process WWAHost, UserOOBEBroker, FirstLogonAnim -ErrorAction SilentlyContinue | Stop-Process -Force
+      - name: Install it like a new user
+        shell: pwsh
+        timeout-minutes: 12
+        run: python tests/windows_install.py $env:SETUP $env:OLDER
+      # Small copies in the log, for whoever cannot download the artifact.
+      - name: Small copies of the screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          python -c "import base64,io,pathlib; from PIL import Image
+          for f in sorted(pathlib.Path('shots').glob('*.png')):
+              im = Image.open(f).convert('RGB'); im.thumbnail((1100, 1100)); b = io.BytesIO(); im.save(b, 'JPEG', quality=55); print('IMG', f.stem, base64.b64encode(b.getvalue()).decode())"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-screens-${{ matrix.os }}
+          path: shots/
+          if-no-files-found: ignore
