@@ -219,6 +219,12 @@ try:
             want = 'x' + ''.join(c for _, c in keys); until(lambda: want in text().replace('\n', ''), 15)
             ok(f'{name} AltGr characters arrive in {where}', want in text().replace('\n', ''), (want, text().strip()[-120:]))
             shot(f'altgr-{name}-{where.split()[-1]}'); chord('ctrl', 'c'); time.sleep(.5)
+        if where == 'PowerShell':
+            # Many presses in a row, at a fast typist's pace: none may go missing.
+            layout('0000040c'); type_text('echo y')
+            for _ in range(60): altgr(0x06)
+            got = lambda: text().split('echo y')[-1].replace('\n', '').count('[')
+            ok('60 AltGr presses in a row all arrive', until(lambda: got() == 60, 20), got()); chord('ctrl', 'c'); time.sleep(.5)
         layout('00000409')
     front(h); subprocess.run(['powershell.exe', '-NoProfile', '-Command', "Set-Clipboard 'echo pasted-text'"])
     chord('ctrl', 'v'); chord('enter'); ok('Ctrl+V pastes into PowerShell', until(lambda: text().count('pasted-text') >= 2, 15), text()[-200:])

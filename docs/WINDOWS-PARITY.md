@@ -38,7 +38,11 @@ What Hatch is meant to do, and what proves it on each side. Built from this repo
 
 | Feature | Proof |
 | --- | --- |
-| PowerShell, Command Prompt or WSL as the local terminal (Settings > Files and data) | desktop run (PowerShell, Command Prompt). **WSL not tested**: the test machines have none |
+| PowerShell, Command Prompt or WSL as the local terminal (Settings > Files and data) | desktop run: all three (WSL 1 with a small Linux, on the x64 machine; WSL 2 not tried) |
+| A terminal in its own window, and closing it | desktop run |
+| Starting the app again brings the open window forward; maximized is remembered; the close button asks while terminals are open | desktop run |
+| `Ctrl+R` and `Ctrl+Shift+R` do not reload the app | desktop run |
+| The log of a running session shows its size | `windows.py` |
 | Ctrl+Shift shortcuts, AltGr on German and French layouts | desktop run, `unit.test.mjs` |
 | Windows' title bar, and Windows caption buttons on the Settings panel | desktop run |
 | Windows' ssh-agent | `windows.py` |
@@ -55,4 +59,4 @@ These were on the request list but neither build has them: a compose bar, macros
 
 ## Needs a real PC
 
-Sleep and wake, a second monitor, trackpad and touch, Pageant and hardware keys, a corporate proxy, a real Kubernetes cluster, WSL.
+Sleep and wake, a second monitor, trackpad and touch, Pageant and hardware keys, a corporate proxy, a real Kubernetes cluster, WSL 2.
