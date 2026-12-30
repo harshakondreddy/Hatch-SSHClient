@@ -2,7 +2,7 @@
 # German and French keyboard layouts, a file dragged out of Explorer, several text sizes, and a picture of the whole
 # desktop at every step, with a video of the run. The window is read through WebView2's debugging port.
 # For a throwaway machine (GitHub's runners): python tests/windows_desktop.py <Hatch.exe>
-import ctypes, os, pathlib, shutil, socket, subprocess, sys, tempfile, time
+import ctypes, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, threading
 from ctypes import wintypes as W
 # pywinauto needs the "six" package, and tests/six.py would be found first: take this folder off the search path.
 sys.path = [p for p in sys.path if pathlib.Path(p or '.').resolve() != pathlib.Path(__file__).resolve().parent]
@@ -75,8 +75,6 @@ def windows(title_has):
 def place(h, x, y, w, hh):
     u.ShowWindow(h, 9); u.MoveWindow(h, x, y, w, hh, True); front(h)
 def front(h):
-    # The ARM image opens an update window for WSL at a time of its own, over whatever is being clicked.
-    if not os.environ.get('WSL_OK'): subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)
     # Only a process that has just sent input may take the foreground. A mouse "move" of nothing does it;
     # a tap on Alt would put the window into its menu mode, where it stops answering.
     send(INPUT(0, _U(mi=MI(0, 0, 0, 0x0001, 0, None)))); u.SetForegroundWindow(h); time.sleep(.5)
@@ -120,6 +118,11 @@ def launch(p, scale=None):
 def quit_app(app, b):
     b.close(); subprocess.run(['taskkill', '/F', '/T', '/PID', str(app.pid)], capture_output=True); time.sleep(2)
 
+# The ARM image opens a WSL update window at times of its own, over the app: close it whenever it appears.
+if not os.environ.get('WSL_OK'):
+    def shut_wsl():
+        while True: subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True); time.sleep(1)
+    threading.Thread(target=shut_wsl, daemon=True).start()
 errs = []
 SW, SH = u.GetSystemMetrics(0), u.GetSystemMetrics(1); note('the desktop is', f'{SW}x{SH}')
 video = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '4', '-i', 'desktop', '-vf', 'scale=1280:-2', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', str(out / 'run.mp4')], stdin=subprocess.PIPE)
@@ -144,7 +147,6 @@ def title(hw):
 try:
   subprocess.run(['powershell.exe', '-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()']); time.sleep(2)
   if os.environ.get('SETUP'): as_downloaded(os.environ['SETUP'])
-  if not os.environ.get('WSL_OK'): subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)   # the ARM image opens an update prompt for it
   with sync_playwright() as p:
     app, b, g, h = launch(p)
     W_, H_ = min(1400, SW - 20), min(860, SH - 60); place(h, 0, 0, W_, H_)
