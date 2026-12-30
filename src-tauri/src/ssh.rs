@@ -301,9 +301,10 @@ impl Conn {
         // Logged in as root already, and such servers often have no sudo at all.
         if self.host.user == "root" { let ch = self.h.channel_open_session().await?; ch.exec(true, cmd).await?; return Ok(ch) }
         for again in [false, true] { let n = nonce(); let mut ch = self.h.channel_open_session().await?;
-            ch.exec(true, format!("exec sudo -S -p ask{n} su -c {}", quote(&format!("echo ready{n} >&2; {cmd}")))).await?; let (mut e, mut sent) = (String::new(), false);
+            ch.exec(true, format!("exec sudo -S -p ask{n} su -c {}", quote(&format!("echo ready{n} >&2; read -r go; {cmd}")))).await?; let (mut e, mut sent) = (String::new(), false);
             loop { match tokio::time::timeout(Duration::from_secs(20), ch.wait()).await.map_err(|_| anyhow!("sudo did not answer"))? {
-                Some(ChannelMsg::ExtendedData { data, .. }) => { e += &String::from_utf8_lossy(&data); if e.contains(&format!("ready{n}")) { return Ok(ch) }
+                Some(ChannelMsg::ExtendedData { data, .. }) => { e += &String::from_utf8_lossy(&data); // The command starts only on this line: what it printed before we saw "ready" would be lost.
+                    if e.contains(&format!("ready{n}")) { ch.data_bytes(b"\n".to_vec()).await?; return Ok(ch) }
                     match e.matches(&format!("ask{n}")).count() { 1 if !sent => { sent = true; let Some(p) = self.sudo_password(core, again, || false).await else { bail!("Cancelled") }; ch.data_bytes(format!("{p}\n").into_bytes()).await? } 2.. => { let _ = ch.close().await; break } _ => {} } }
                 Some(ChannelMsg::Data { .. }) | Some(ChannelMsg::Success) | Some(ChannelMsg::WindowAdjusted { .. }) | Some(ChannelMsg::Eof) => {}
                 Some(ChannelMsg::ExitStatus { .. }) | None => { let t = e.replace(&format!("ask{n}"), ""); bail!("{}", if t.trim().is_empty() { "This server did not allow sudo su" } else { t.trim() }) } _ => {} } } }
