@@ -54,6 +54,25 @@ jobs:
           New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord
           Get-Process WWAHost, UserOOBEBroker, FirstLogonAnim -ErrorAction SilentlyContinue | Stop-Process -Force
+      # The ARM image updates WSL by itself at some moment, in a window over everything: get that done first.
+      - name: Finish the image's WSL update
+        if: matrix.os == 'windows-11-arm'
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: wsl.exe --update
+      # A small Linux, so that WSL as the local terminal is tried too. WSL 1 needs no virtual machine.
+      - name: A Linux for WSL
+        if: matrix.os == 'windows-latest'
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz -OutFile alpine.tar.gz
+          wsl.exe --set-default-version 1
+          wsl.exe --import alpine C:\alpine alpine.tar.gz --version 1
+          wsl.exe -e /bin/uname -s
+          if ($LASTEXITCODE -eq 0) { "WSL_OK=1" >> $env:GITHUB_ENV }
       - name: Use it like a person
         shell: pwsh
         timeout-minutes: 15
