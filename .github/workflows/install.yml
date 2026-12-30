@@ -42,6 +42,14 @@ jobs:
           if (-not $setup) { throw 'no installer found' }
           "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
       # The ARM machines sit on the first-sign-in privacy screen, which covers the whole desktop.
+      # The ARM image starts wsl.exe by itself, in a window that takes the keyboard for a moment: keep it from starting.
+      - name: No WSL windows of the image's own
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name Debugger -Value 'C:\Windows\System32\systray.exe'
       - name: An empty desktop
         shell: pwsh
         run: |

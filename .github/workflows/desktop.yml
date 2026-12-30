@@ -48,19 +48,20 @@ jobs:
           Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
           if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Hatch\Hatch.exe'))) { throw 'not installed' }
       # The ARM machines sit on the first-sign-in privacy screen, which covers the whole desktop.
+      # The ARM image starts wsl.exe by itself, in a window that takes the keyboard for a moment: keep it from starting.
+      - name: No WSL windows of the image's own
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name Debugger -Value 'C:\Windows\System32\systray.exe'
       - name: An empty desktop
         shell: pwsh
         run: |
           New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord
           Get-Process WWAHost, UserOOBEBroker, FirstLogonAnim -ErrorAction SilentlyContinue | Stop-Process -Force
-      # The ARM image updates WSL by itself at some moment, in a window over everything: get that done first.
-      - name: Finish the image's WSL update
-        if: matrix.os == 'windows-11-arm'
-        continue-on-error: true
-        timeout-minutes: 8
-        shell: pwsh
-        run: wsl.exe --update
       # A small Linux, so that WSL as the local terminal is tried too. WSL 1 needs no virtual machine.
       - name: A Linux for WSL
         if: matrix.os == 'windows-latest'

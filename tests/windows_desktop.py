@@ -2,7 +2,7 @@
 # German and French keyboard layouts, a file dragged out of Explorer, several text sizes, and a picture of the whole
 # desktop at every step, with a video of the run. The window is read through WebView2's debugging port.
 # For a throwaway machine (GitHub's runners): python tests/windows_desktop.py <Hatch.exe>
-import ctypes, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, threading
+import ctypes, os, pathlib, shutil, socket, subprocess, sys, tempfile, time
 from ctypes import wintypes as W
 # pywinauto needs the "six" package, and tests/six.py would be found first: take this folder off the search path.
 sys.path = [p for p in sys.path if pathlib.Path(p or '.').resolve() != pathlib.Path(__file__).resolve().parent]
@@ -118,11 +118,6 @@ def launch(p, scale=None):
 def quit_app(app, b):
     b.close(); subprocess.run(['taskkill', '/F', '/T', '/PID', str(app.pid)], capture_output=True); time.sleep(2)
 
-# The ARM image opens a WSL update window at times of its own, over the app: close it whenever it appears.
-if not os.environ.get('WSL_OK'):
-    def shut_wsl():
-        while True: subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True); time.sleep(1)
-    threading.Thread(target=shut_wsl, daemon=True).start()
 errs = []
 SW, SH = u.GetSystemMetrics(0), u.GetSystemMetrics(1); note('the desktop is', f'{SW}x{SH}')
 video = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '4', '-i', 'desktop', '-vf', 'scale=1280:-2', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', str(out / 'run.mp4')], stdin=subprocess.PIPE)
@@ -271,7 +266,10 @@ try:
     front(h); chord('ctrl', 'shift', 'o')   # the new window is not listed over CDP, so Windows is asked about it
     ok('Ctrl+Shift+O opens the terminal in its own window', until(lambda: u.GetForegroundWindow() != h and title(u.GetForegroundWindow()).startswith('This PC'), 30), title(u.GetForegroundWindow())); time.sleep(3)
     own = u.GetForegroundWindow(); type_text('echo popped-$((6*7))'); chord('enter')
-    ok('and what is typed there runs', until(lambda: 'popped-42' in text(), 20), text()[-200:]); shot('own-window')
+    ok('and what is typed there runs', until(lambda: 'popped-42' in text(), 20), (text()[-200:], 'in front:', title(u.GetForegroundWindow()))); shot('own-window')
+    # A long line typed as fast as keys can be sent: every key arrives, and in order.
+    type_text("$k = '" + 'abcdefghij' * 10 + "'; 'keys=' + ($k -ceq ('abcdefghij' * 10))"); chord('enter')
+    ok('100 characters typed fast in its own window all arrive, in order', until(lambda: 'keys=True' in text(), 20), (text()[-300:], 'in front:', title(u.GetForegroundWindow())))
     u.PostMessageW(own, 0x0010, 0, 0)                                                      # its close button
     ok('closing that window puts the terminal back', until(lambda: not u.IsWindowVisible(own) and g.locator('.pane .away').count() == 0, 20)); shot('own-window-closed')
 

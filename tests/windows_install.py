@@ -145,7 +145,6 @@ if not running('Hatch.exe'):
     subprocess.Popen([str(app_dir / 'Hatch.exe')])
 ok('the app window opens at the first start', until(lambda: titled('Hatch'), 90), windows())
 time.sleep(8)
-subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)   # the ARM image's own WSL update window
 for h in titled('Hatch'): front(h)
 shot('first-start')
 ok('the first start asks for nothing from Windows', not asked(), asked())
