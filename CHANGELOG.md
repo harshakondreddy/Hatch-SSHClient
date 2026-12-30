@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fixed, on the Mac too: in a narrow window the user and root switch above the file list was cut to "r...".
+- Windows: the two color schemes named after the Mac are shown as Soft Dark and Soft Light.
 - Windows: the Settings panel has Windows' own minimize, maximize and close buttons at the top right, and Settings > Files and data can make This PC open Command Prompt or WSL in place of PowerShell.
 - The bottom bar no longer shows `NaN%` memory or `NaN B/s` for a server that does not report them the Linux way. On Windows the default terminal font is named for what it is, Cascadia Mono.
 - Hatch builds and runs on Windows (x64, unsigned): PowerShell as the local terminal, Windows' ssh-agent, Ctrl+Shift shortcuts, built by GitHub Actions. See docs/WINDOWS.md. Tested only on GitHub's Windows machines, not by hand on a PC.

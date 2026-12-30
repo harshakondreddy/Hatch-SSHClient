@@ -137,6 +137,8 @@ def as_downloaded(setup):
             if button.window_text() == "Don't run": button.click_input(); pressed = True; break
         if pressed: break
     if not pressed: click(SW // 2 + (660 - 550) * SW // 1100, int(404 * SW / 1100))   # where the button sits, in the middle of the screen
+    # On a slow machine the warning can still be on its way: give it time, then end the program that draws it.
+    time.sleep(20); subprocess.run(['taskkill', '/F', '/IM', 'smartscreen.exe'], capture_output=True)
     time.sleep(3); shot('after-dont-run'); note('the warning was closed with', 'its button' if pressed else 'a click where the button is')
 
 def title(hw):
@@ -257,7 +259,9 @@ try:
         # Larger text with two terminals and the files open.
         g.evaluate("()=>ui.connect('local')"); until(lambda: 'PS ' in g.evaluate('()=>ui.text()'), 60); g.evaluate("()=>document.querySelector('#tools [data-t=right]').click()")
         ok(f'at {int(scale * 100)}% a second terminal opens beside the first', until(lambda: g.evaluate('()=>ui.panes.size') == 2, 30))
-        front(h); chord('ctrl', 'shift', 'b'); time.sleep(3); shot(f'scale-{int(scale * 100)}-split-files'); quit_app(app, b); app = None
+        front(h)
+        if g.is_hidden('#files'): chord('ctrl', 'shift', 'b')
+        time.sleep(3); shot(f'scale-{int(scale * 100)}-split-files'); quit_app(app, b); app = None
     ok('no errors in the window', not errs, errs[:4])
 except Exception as x:
     import traceback; traceback.print_exc(); ok('ran to the end', False, x); shot('stopped-here')
