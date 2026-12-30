@@ -1,7 +1,8 @@
 # A first install, the way someone who downloads Hatch goes through it: Windows' warning, every page of the
 # installer, the first start, and removing it again; then the same for a user who is not an administrator. Every
 # window and question that shows up is written down and photographed.
-# For a throwaway machine only (it installs programs and adds a Windows user): python tests/windows_install.py <setup.exe>
+# With an older installer as well, it also puts the new one over the old and checks the saved servers are still there.
+# For a throwaway machine only (it installs programs and adds a Windows user): python tests/windows_install.py <setup.exe> [<older setup.exe>]
 import ctypes, os, pathlib, secrets, shutil, subprocess, sys, tempfile, time
 from ctypes import wintypes as W
 sys.path = [p for p in sys.path if pathlib.Path(p or '.').resolve() != pathlib.Path(__file__).resolve().parent]
@@ -164,6 +165,24 @@ upages = walk('Hatch Uninstall', 'uninstall')
 ok('the uninstaller finishes with its own buttons', upages and until(lambda: not (app_dir / 'Hatch.exe').exists(), 30), upages)
 ok('removing it takes the program, the entry and the shortcuts away', uninstall_entry() is None and not any(p.exists() for p in links), (uninstall_entry(), [str(p) for p in links if p.exists()], list(app_dir.glob('*'))))
 ok('the saved servers stay unless asked otherwise', data_dir.exists() == had, (had, data_dir.exists()))
+
+# ---- a newer installer over an older one, with a server saved
+if len(sys.argv) > 2:
+    import hashlib, openpyxl
+    exe = app_dir / 'Hatch.exe'; digest = lambda: hashlib.sha256(exe.read_bytes()).hexdigest()
+    def start_and_stop():
+        subprocess.Popen([str(exe)]); up = until(lambda: titled('Hatch'), 90); time.sleep(6)
+        subprocess.run(['taskkill', '/F', '/T', '/IM', 'Hatch.exe'], capture_output=True); time.sleep(2); return up
+    subprocess.run([str(pathlib.Path(sys.argv[2]).resolve()), '/S'], timeout=300)
+    ok('the older build installs', until(exe.exists, 60)); old = digest() if exe.exists() else None; start_and_stop()
+    book = data_dir / 'hosts.xlsx'; wb = openpyxl.load_workbook(book); head = [c.value for c in wb['Hosts'][1]]
+    wb['Hosts'].append([{'id': 'up1', 'name': 'kept-server', 'address': '10.0.0.7', 'port': '22'}.get(h) for h in head]); wb.save(book)
+    subprocess.run([str(setup), '/S'], timeout=300); time.sleep(10)
+    names = lambda: [str(c.value) for row in openpyxl.load_workbook(book)['Hosts'].iter_rows() for c in row]
+    ok('the new build replaces the old one in place', exe.exists() and digest() != old and uninstall_entry() is not None, (exe.exists(), old == (digest() if exe.exists() else None), uninstall_entry()))
+    ok('the saved server is still there after the upgrade', 'kept-server' in names(), names()[:40])
+    ok('and the upgraded app starts and keeps it', start_and_stop() and 'kept-server' in names(), names()[:40])
+    subprocess.run([str(app_dir / 'uninstall.exe'), '/S'], timeout=300); until(lambda: not exe.exists(), 60); time.sleep(3)
 
 # ---- the portable copy: no installer, run from the folder it was unpacked into
 src = next(setup.parent.rglob('Hatch-portable'), None)

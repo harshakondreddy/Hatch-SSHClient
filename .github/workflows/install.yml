@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Tools
-        run: pip install pillow pywinauto
+        run: pip install pillow pywinauto openpyxl
       - name: The latest installer of this branch
         timeout-minutes: 6
         env:
@@ -35,9 +35,13 @@ jobs:
         run: |
           $ids = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --branch $env:GITHUB_REF_NAME --event push --limit 15 --json databaseId --jq '.[].databaseId'
           foreach ($id in $ids) {
-            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir installer 2>$null
-            if ($LASTEXITCODE -eq 0) { Write-Host "installer from run $id"; break }
+            # The newest one is installed; the oldest of these that still has one is what gets upgraded.
+            $dir = if (Test-Path installer) { "older-$id" } else { 'installer' }
+            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir $dir 2>$null
+            if ($LASTEXITCODE -eq 0) { Write-Host "installer from run $id" }
           }
+          $older = Get-ChildItem older-*/ -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
+          if ($older) { "OLDER=$((Get-ChildItem $older -Recurse -Filter *-setup.exe | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV; Write-Host "older: $older" }
           $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
           if (-not $setup) { throw 'no installer found' }
           "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
@@ -59,7 +63,7 @@ jobs:
       - name: Install it like a new user
         shell: pwsh
         timeout-minutes: 12
-        run: python tests/windows_install.py $env:SETUP
+        run: python tests/windows_install.py $env:SETUP $env:OLDER
       # Small copies in the log, for whoever cannot download the artifact.
       - name: Small copies of the screenshots
         if: always()
