@@ -168,6 +168,8 @@ try:
     ent('echo "width=$($Host.UI.RawUI.WindowSize.Width)"'); ok('PowerShell learns the new size of the window', see(f'width={cols}', 10), cols)
     g.set_viewport_size(dict(width=1180, height=740)); time.sleep(1)
     ent('1..3 | ForEach-Object { "line-$_" }'); ok('output still reads after the resize', see('line-3'))
+    size = lambda: max([x['size'] for x in call('logs') if x['open']], default=0)
+    ok('the log of a running session shows its size', until(lambda: size() > 0, 10), call('logs'))
     ent('cls')
     g.keyboard.press('Control+Shift+K')
     ok('Ctrl+Shift+K searches', until(lambda: g.is_visible('#sheet') or g.is_visible('#menu') or g.is_visible('#dr') or g.is_visible('#pal'), 5))
