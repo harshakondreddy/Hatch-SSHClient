@@ -40,6 +40,7 @@ pub async fn link(core: &Arc<Core>, host: &str, url: &str) -> Result<V> {
     let id = format!("link:{host}:{name}:{port}");
     // Connected before the list of tunnels is locked: closing any terminal needs that list.
     let ready = if core.tunnels.lock().await.get(&id).and_then(|r| r.port).is_some() { None } else { let h = core.host(host)?; let c = ssh::get(core, &h).await?; Some((h, c)) };
+    let _held = ready.as_ref().map(|(_, c)| ssh::hold(c));   // a terminal closing meanwhile leaves it up
     let mut all = core.tunnels.lock().await;
     let local = match all.get(&id).and_then(|r| r.port) { Some(p) => p, None => {
         let (h, c) = match ready { Some(x) => x, None => bail!("The tunnel was just closed. Click the link again") };
