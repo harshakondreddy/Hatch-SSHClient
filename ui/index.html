@@ -483,7 +483,7 @@ body.nofiles :is(#fp,#fg){display:none!important}
 .fcols,#fp .file{display:grid!important;grid-template-columns:14px minmax(0,1fr) 54px 66px;gap:6px;align-items:center}
 .fcols{flex:none;padding:3px 6px 2px;font-size:11px;color:var(--soft);border-bottom:1px solid var(--line)}
 #fp .sz,.fcols .sz{text-align:right}
-.perm{font:10px/13px ui-monospace,"SF Mono",Menlo,monospace;color:var(--soft);white-space:nowrap}
+.noperm .perm{visibility:hidden}.perm{font:10px/13px ui-monospace,"SF Mono",Menlo,monospace;color:var(--soft);white-space:nowrap}
 @container(min-width:400px){.fcols,#fp .file{grid-template-columns:14px minmax(0,1fr) 54px 66px 92px}}
 @container(max-width:309px){.fcols .tm{display:none}}
 @container(max-width:399px){#fp .tm,.fcols .tm{display:none!important}}

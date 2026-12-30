@@ -70,6 +70,11 @@ try:
         ok('with the history', until(lambda: own()[0].evaluate("()=>Array.from({length:popup.term.buffer.active.length},(_,i)=>popup.term.buffer.active.getLine(i).translateToString(true)).join('\\n')").find('sum=42') >= 0))
         own()[0].screenshot(path=str(shots / 'app-2-own-window.png'))
         own()[0].click('.xterm-screen'); own()[0].keyboard.press('Control+Shift+W'); ok('and closes again', until(lambda: not own()), [x.url for x in pages()])
+    listed = "()=>{const f=[...document.querySelectorAll('#files .file')];return f.length>0&&f.every(x=>!x.title.includes('access')&&!x.querySelector('.perm').textContent)&&document.getElementById('fp').classList.contains('noperm')}"
+    ok('files on this PC show no made-up permissions', until(lambda: g.evaluate(listed)), g.evaluate("()=>document.getElementById('files').innerHTML.slice(0,300)"))
+    g.keyboard.press('Control+Comma'); until(lambda: g.locator('#pn [data-g=data]').count()); g.click('#pn [data-g=data]')
+    ok('the local terminal choice looks like the other choices', g.locator('select.field#lsh').count() == 1)
+    g.keyboard.press('Escape')
     ok('no errors in the window', not errs, errs[:4])
 finally:
     for hive in set_in:

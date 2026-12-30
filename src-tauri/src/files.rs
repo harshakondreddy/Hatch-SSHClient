@@ -189,6 +189,8 @@ pub(crate) fn usual(m: &std::fs::Metadata) -> u32 {
     #[cfg(not(unix))] { let _ = m; 0o644 }
 }
 /// Mode, owner and time of a file on this computer. Windows has no mode or owner, so it gets the closest to them.
+/// What the window is told. Windows has no permission numbers, so none are made up for it.
+fn unix_mode(m: &std::fs::Metadata) -> Option<u32> { (!cfg!(windows)).then(|| facts(m).0) }
 fn facts(m: &std::fs::Metadata) -> (u32, Option<u32>, i64) {
     #[cfg(unix)] { use std::os::unix::fs::MetadataExt; (m.mode() & 0o7777, Some(m.uid()), m.mtime()) }
     #[cfg(not(unix))] { let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64); (if m.is_dir() { 0o755 } else if m.permissions().readonly() { 0o444 } else { 0o644 }, None, t) }
@@ -238,8 +240,8 @@ async fn local(core: &Core, cmd: &str, path: &str, a: &V) -> Result<V> {
     let p = if path.is_empty() { core.home.clone() } else { os::path(path) };
     #[cfg(windows)] if cmd == "ls" && path == "/" { return Ok(drives()) }
     Ok(match cmd {
-        "ls" => { let p = fs::canonicalize(p).await?; let p = if cfg!(windows) { os::path(&os::shown(&p)) } else { p }; let mut d = fs::read_dir(&p).await?; let mut v = vec![]; while let Some(e) = d.next_entry().await? { let Ok(m) = e.metadata().await else { continue }; let dir = m.is_dir() || m.is_symlink() && fs::metadata(e.path()).await.is_ok_and(|m| m.is_dir()); v.push(json!({"name":e.file_name().to_string_lossy(),"dir":dir,"link":m.is_symlink(),"size":m.len(),"mode":facts(&m).0,"uid":facts(&m).1,"time":facts(&m).2})) } sort(&mut v); json!({"path":os::shown(&p),"files":v}) }
-        "read" => { let m = fs::metadata(&p).await?; if !m.is_file() && !m.is_dir() { bail!("That is not a regular file") } if m.len() > EDIT_LIMIT { bail!("This file is larger than 2 MB") } json!({"text":as_text(fs::read(&p).await?)?,"mode":facts(&m).0,"uid":facts(&m).1,"time":facts(&m).2}) }
+        "ls" => { let p = fs::canonicalize(p).await?; let p = if cfg!(windows) { os::path(&os::shown(&p)) } else { p }; let mut d = fs::read_dir(&p).await?; let mut v = vec![]; while let Some(e) = d.next_entry().await? { let Ok(m) = e.metadata().await else { continue }; let dir = m.is_dir() || m.is_symlink() && fs::metadata(e.path()).await.is_ok_and(|m| m.is_dir()); v.push(json!({"name":e.file_name().to_string_lossy(),"dir":dir,"link":m.is_symlink(),"size":m.len(),"mode":unix_mode(&m),"uid":facts(&m).1,"time":facts(&m).2})) } sort(&mut v); json!({"path":os::shown(&p),"files":v}) }
+        "read" => { let m = fs::metadata(&p).await?; if !m.is_file() && !m.is_dir() { bail!("That is not a regular file") } if m.len() > EDIT_LIMIT { bail!("This file is larger than 2 MB") } json!({"text":as_text(fs::read(&p).await?)?,"mode":unix_mode(&m),"uid":facts(&m).1,"time":facts(&m).2}) }
         "write" => { if a["new"] == true && p.exists() { bail!("That name is taken") } if a["force"] != true && let (Ok(m), Some(t)) = (fs::metadata(&p).await, a["time"].as_i64()) && facts(&m).2 != t { return Ok(json!({"changed":true})) } fs::write(&p, s(a, "text")).await?; json!({"time":facts(&fs::metadata(&p).await?).2}) }
         "mkdir" => { fs::create_dir(p).await?; V::Null } "rename" => { let to = os::path(s(a, "to")); // on the Mac "Notes" and "notes" are one file, so changing capitals must be let through
             #[cfg(unix)] let same = { use std::os::unix::fs::MetadataExt; match (std::fs::symlink_metadata(&p), std::fs::symlink_metadata(&to)) { (Ok(x), Ok(y)) => (x.dev(), x.ino()) == (y.dev(), y.ino()), _ => false } };
