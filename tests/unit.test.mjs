@@ -4,7 +4,7 @@ import {test} from 'node:test'; import assert from 'node:assert/strict';
 import * as L from '../ui/layout.js';
 import {compile, find, BUILT_IN, hexOf, inkOn} from '../ui/highlight.js';
 import {typeOf} from '../ui/editor.js';
-import {winKey, slashed, unslashed, psq} from '../ui/win.js';
+import {winKey, slashed, unslashed, psq, localPath, goThere} from '../ui/win.js';
 
 const rng = seed => n => { seed = (seed * 48271) % 2147483647; return seed % n };
 const sides = ['left', 'right', 'top', 'bottom'];
@@ -79,4 +79,11 @@ test('Windows: paths go there and back, PowerShell gets one word', () => {
   for (const p of ['C:\\', 'C:\\Users\\me', 'D:\\a b\\é', '\\\\server\\share\\x']) assert.equal(unslashed(slashed(p)).replaceAll('/', '\\'), p, p);
   assert.equal(slashed('C:\\a'), '/C:/a'); assert.equal(unslashed('/C:'), 'C:/'); assert.equal(unslashed('/etc/x'), '/etc/x');
   for (const s of ["it's", 'a b', '$env:x', '`n', 'a;b', '(1)', '‘q’', '']) { const q = psq(s); assert.ok(q.startsWith("'") && q.endsWith("'"), s); assert.equal(q.slice(1, -1).replace(/(['‘’‚‛])\1/g, '$1'), s) }
+});
+
+test('a path on this PC is written for the shell that was opened', () => {
+  const f = '/C:/Users/me/My files';
+  assert.equal(localPath('ps', f), "'C:/Users/me/My files'"); assert.equal(localPath(undefined, f), localPath('ps', f));
+  assert.equal(localPath('cmd', f), '"C:\\Users\\me\\My files"'); assert.equal(localPath('wsl', f), "'/mnt/c/Users/me/My files'");
+  assert.equal(goThere('cmd', f), 'cd /d "C:\\Users\\me\\My files"'); assert.equal(goThere('wsl', "/D:/it's"), "cd '/mnt/d/it'\\''s'");
 });

@@ -59,7 +59,8 @@ async fn sweep(core: &Core, c: &Conn, root: bool, x: &SftpSession) {
 async fn sftp(core: &Core, c: &Conn, root: bool) -> Result<Arc<SftpSession>> {
     let mut slot = c.sftp.lock().await; if let Some(x) = &slot[root as usize] && x.canonicalize("/").await.is_ok() { sweep(core, c, root, x).await; return Ok(x.clone()) }
     let ch = if root { c.as_root(core, "for p in /usr/libexec/openssh/sftp-server /usr/lib/openssh/sftp-server /usr/lib/ssh/sftp-server /usr/libexec/sftp-server; do [ -x $p ] && exec $p; done; exit 127").await? } else { let ch = c.h.channel_open_session().await?; ch.request_subsystem(true, "sftp").await?; ch };
-    let x = Arc::new(tokio::time::timeout(std::time::Duration::from_secs(12), SftpSession::new(ch.into_stream())).await.map_err(|_| anyhow!(NONE))?.map_err(|_| anyhow!(NONE))?);
+    let x = Arc::new(// The library gives each request 10 seconds, which many reads in flight on a slow link cannot meet.
+    tokio::time::timeout(std::time::Duration::from_secs(12), SftpSession::new_with_config(ch.into_stream(), russh_sftp::client::Config { request_timeout_secs: 90, ..Default::default() })).await.map_err(|_| anyhow!(NONE))?.map_err(|_| anyhow!(NONE))?);
     sweep(core, c, root, &x).await;
     slot[root as usize] = Some(x.clone()); Ok(x)
 }
@@ -176,7 +177,9 @@ async fn put(core: &Core, f: &SftpSession, who: (&str, bool), from: PathBuf, dir
         // Stopped by hand, or nothing arrived: take it away. Cut off: keep it, so Resume can carry on.
         if check(core).is_err() || n == 0 { if f.remove_file(part.clone()).await.is_err() { lock(&core.parts).push((who.0.into(), who.1, part)) } return Err(e) }
         lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) }
-    let old = f.metadata(to.clone()).await.ok(); if !f.posix_rename(part.clone(), to.clone()).await.unwrap_or(false) { let _ = f.remove_file(to.clone()).await; if let Err(e) = f.rename(part.clone(), to.clone()).await { let e = ftp(e); if e.to_string() == "Permission denied" { let _ = f.remove_file(part).await; return Err(e) } lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) } }
+    let old = f.metadata(to.clone()).await.ok(); // An error is not "cannot": the server may have done it already, and removing the target then would lose both.
+    let moved = match f.posix_rename(part.clone(), to.clone()).await { Ok(x) => x, Err(e) => { let e = ftp(e); if e.to_string() == "Permission denied" { let _ = f.remove_file(part).await; return Err(e) } lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) } };
+    if !moved { let _ = f.remove_file(to.clone()).await; if let Err(e) = f.rename(part.clone(), to.clone()).await { let e = ftp(e); if e.to_string() == "Permission denied" { let _ = f.remove_file(part).await; return Err(e) } lock(&core.halves).insert(id, Half { part: Some(part), stamp }); return Err(e.context("The upload was cut off. Resume carries on where it stopped")) } }
     // The old owner and group come back. Only root can do this, and it goes before the mode because chown clears bits.
     if let Some(o) = &old && let Ok(mut x) = f.metadata(to.clone()).await && (x.uid, x.gid) != (o.uid, o.gid) { x.uid = o.uid; x.gid = o.gid; x.permissions = None; x.size = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to.clone(), x).await; }
     { let mode = old.and_then(|m| m.permissions).unwrap_or(usual(&m)) & 0o7777; if let Ok(mut x) = f.metadata(to.clone()).await { x.permissions = Some(x.permissions.unwrap_or(0) & !0o7777 | mode); x.size = None; x.uid = None; x.gid = None; x.atime = None; x.mtime = None; let _ = f.set_metadata(to, x).await; } }

@@ -16,6 +16,10 @@ export function winKey(e) {
   return (e.shiftKey ? SHIFT[e.code] : PLAIN[e.code]) ?? null;
 }
 
+/** A path on this PC, as the shell that This PC opened writes it: Command Prompt, WSL or PowerShell. */
+export const localPath = (shell, f) => shell === 'cmd' ? `"${unslashed(f).replaceAll('/', '\\')}"`
+  : shell === 'wsl' ? "'" + unslashed(f).replace(/^([A-Za-z]):/, (_, d) => '/mnt/' + d.toLowerCase()).replaceAll("'", "'\\''") + "'" : psq(unslashed(f));
+export const goThere = (shell, f) => `${shell === 'cmd' ? 'cd /d' : shell === 'wsl' ? 'cd' : 'Set-Location -LiteralPath'} ${localPath(shell, f)}`;
 /** "/C:/Users/me" is how the window writes C:\Users\me. */
 export const slashed = p => /^[A-Za-z]:/.test(p) ? '/' + p.replaceAll('\\', '/') : p.replaceAll('\\', '/');
 export const unslashed = p => p.replace(/^\/([A-Za-z]:)/, '$1').replace(/^([A-Za-z]:)$/, '$1/');

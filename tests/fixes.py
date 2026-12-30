@@ -22,6 +22,14 @@ BODY=r'''
     go(H_+'/big'); go(H_+'/d1'); until(lambda:g.locator('.file[data-f=logs]').count()==1 and g.input_value('#pi')==H_+'/d1'); time.sleep(8)
     held=g.evaluate('()=>[ui.active.view,ui.active.files.map(f=>f.name).slice(0,3)]'); g.click('.file[data-f=logs]')
     ok('a slow older listing does not replace the folder on screen',held==[H_+'/d1',['logs']] and g.locator('.file.on').count()==1,str(held))
+    # a rename is for the folder it was asked in, even when the terminal has moved on before it is confirmed
+    sh(f'su scfree -c "touch {H_}/d1/mine {H_}/d2/mine"'); g.evaluate('h=>ui.active.type(`cd ${h}/d1\\r`)',H_); until(lambda:g.input_value('#pi')==H_+'/d1'); g.click('#bre'); until(lambda:g.locator('.file[data-f=mine]').count()==1)
+    g.click('.file[data-f=mine]',button='right'); g.click('#menu button:has-text("Rename")'); g.fill('#nm','kept'); g.evaluate('h=>ui.active.type(`cd ${h}/d2\\r`)',H_); until(lambda:g.input_value('#pi')==H_+'/d2'); g.click('#ok')
+    ok('a rename stays in the folder it was asked in',until(lambda:pathlib.Path(H_+'/d1/kept').exists()) and pathlib.Path(H_+'/d2/mine').exists() and not pathlib.Path(H_+'/d2/kept').exists(),sh(f'ls {H_}/d1 {H_}/d2').stdout)
+    # a file that arrives late does not replace a form opened meanwhile
+    sh(f'su scfree -c "yes line | head -c 1900000 > {H_}/d2/a-big"'); g.click('#bre'); until(lambda:g.locator('.file[data-f=a-big]').count()==1)
+    g.evaluate("()=>{document.querySelector('.file[data-f=a-big]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));document.getElementById('newf').click()}")
+    time.sleep(4); ok('a file read late does not replace a form opened meanwhile',g.is_visible('#nm') and not g.is_visible('#tx')); g.keyboard.press('Escape')
     g.click('#tools [data-t=dir]'); g.click('[data-t=right]'); until(lambda:g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length==2')); see('scfree@')
     ent(f'cd {H_}/work'); until(lambda:g.evaluate('()=>ui.active.cwd')==H_+'/work'); g.locator('.pane .tt').first.click(); time.sleep(.3)
     r=g.evaluate("()=>{const r=[...document.querySelectorAll('.pane .tt')].at(-1).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")

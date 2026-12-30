@@ -37,3 +37,4 @@ jobs:
           sudo env DEVSERVER="$PWD/src-tauri/target/debug/devserver" /opt/t/bin/python tests/_many.py > m.log 2>&1 || true
           echo "lost: $(grep -c '^FAIL run on many' m.log) of $(grep -c 'run on many servers as root' m.log)"; grep -m3 '^FAIL run on many' m.log || true; tail -3 m.log
           ! grep -q '^FAIL run on many' m.log
+# second run: with the fix

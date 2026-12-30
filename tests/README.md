@@ -42,7 +42,7 @@ A failure on a busy machine can be a timeout: run that file again alone before c
 | `cases.py` | 85 | The longer test list: login, root, terminal, splits, files, colors, tunnels, startup commands, the SFTP screen. |
 | `new.py` | 145 | Server form, SSH keys, typed `user@host`, defaults, themes, many tabs, the file columns, the editor. |
 | `core.py` | 97 | The Rust core: group settings, variables, agent forwarding, telnet, SCP, session logs, new keys, Kubernetes with a stand-in `kubectl`. |
-| `fixes.py` | 15 | Earlier bugs: drop target, uploads over owned files and links, selection across folders, a late folder listing. |
+| `fixes.py` | 17 | Earlier bugs: drop target, uploads over owned files and links, selection across folders, late answers from the server, a folder changed while a question was open. |
 | `layout.py` | 8 | Every screen at several window sizes: nothing off screen, overlapping or cut. |
 | `demo.py` | 33 | Open all, multi-select, drag to a group, Reconnect, snippet fill-in, Telnet and SCP from the form. |
 | `review.py` | 24 | Findings from the pre-release reviews. |

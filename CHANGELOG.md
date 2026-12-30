@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed, on the Mac too: with "sudo su", the first output of a command run as root could be lost. "Run on many servers" then showed part of the result, and on a server without SFTP a file could open empty or cut short.
+- Fixed, on the Mac too: a rename, new folder, delete, upload or copy now goes to the folder and user chosen when it was asked, even if the list has moved on.
+- Fixed, on the Mac too: a file or a save that answered late could replace what was opened meanwhile, or overwrite another file's editor.
+- Fixed, on the Mac too: an upload could lose both the old and the new file if the server's rename did not answer. Large downloads on slow links no longer give up after 10 seconds.
+- Fixed, on the Mac too: saving a typed password could delete a server just added in the spreadsheet by hand.
+- Fixed, on the Mac too: a tunnel switched off or removed while connecting no longer shows as up, and a double-click on the SFTP copy arrows queues the files once.
+- Windows: with Command Prompt or WSL as This PC, "Go here in the terminal" and inserted paths are written for that shell.
 - Windows: files on This PC no longer show made-up permission numbers, and the Local terminal choice in Settings looks like the other choices.
 - Fixed, on the Mac too: a slow folder listing that arrived after a newer one replaced it behind the screen. Clicks on the files then did nothing, and an upload or new file could go to the other folder.
 - Fixed, on the Mac too: in a narrow window the user and root switch above the file list was cut to "r...".

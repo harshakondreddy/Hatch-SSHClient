@@ -93,8 +93,7 @@ impl Core {
     pub(crate) fn setting(&self, k: &str) -> String { lock(&self.store).rows("Settings").iter().find(|r| r["id"] == k).and_then(|r| r.get("value").cloned()).unwrap_or_default() }
     /// Keeps a password typed at the question, when asked to. A server that is not in the list has nowhere to keep it.
     pub(crate) fn remember(&self, host: &str, password: &str) {
-        let mut st = lock(&self.store); let mut rows = st.rows("Hosts"); let Some(r) = rows.iter_mut().find(|r| r["id"] == host) else { return };
-        r.insert("password".into(), password.into()); let rows: Vec<V> = rows.into_iter().map(|r| json!(r)).collect(); let _ = st.put("Hosts", &rows);
+        let _ = lock(&self.store).keep_password(host, password);
     }
     pub(crate) fn host(&self, id: &str) -> Result<ssh::Host> {
         // Typed into the search box: "quick:user@address:port". It is used like a saved server but never saved.
