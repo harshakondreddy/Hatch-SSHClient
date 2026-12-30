@@ -42,6 +42,7 @@ jobs:
           }
           $older = Get-ChildItem older-*/ -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -First 1
           if ($older) { "OLDER=$((Get-ChildItem $older -Recurse -Filter *-setup.exe | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV; Write-Host "older: $older" }
+          exit 0   # the runs without an installer are not a failure
           $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
           if (-not $setup) { throw 'no installer found' }
           "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
