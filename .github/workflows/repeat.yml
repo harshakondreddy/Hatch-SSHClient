@@ -1,0 +1,38 @@
+# Temporary: every suite on six fresh runners, to find anything flaky. Removed afterwards.
+name: Repeat all suites
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/repeat.yml"]
+permissions:
+  contents: read
+jobs:
+  all:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Test build
+        run: cargo build --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: Every suite
+        run: |
+          sudo rm -f /usr/local/bin/kubectl /usr/bin/kubectl /etc/skel/.bash_profile
+          sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server tmux vim >/dev/null
+          sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install -q playwright==1.63.0 openpyxl pillow
+          sudo /opt/t/bin/playwright install --with-deps chromium >/dev/null
+          python3 demo/build.py >/dev/null
+          failed=0
+          for f in ui core ux combos layout demo review cases every u6 u7 u8 functional e2e new six stress fixes; do
+            sudo env DEVSERVER="$PWD/src-tauri/target/debug/devserver" SLOW=1 timeout 900 /opt/t/bin/python tests/$f.py > $f.log 2>&1 || true
+            r=$(grep -E '[0-9]+ checks, [0-9]+ failed' $f.log | tail -1); echo "RESULT $f ${r:-did not finish}"
+            echo "$r" | grep -q ' 0 failed' || { failed=1; grep -E '^FAIL|Error' $f.log | head -8 | sed "s/^/RESULT $f: /" | cut -c1-600; }
+          done
+          exit $failed
