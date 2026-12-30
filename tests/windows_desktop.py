@@ -50,7 +50,7 @@ def key(scan=0, up=False, ext=False, char=None):
     flags = (2 if up else 0) | (4 if char else 8) | (1 if ext else 0)
     return INPUT(1, _U(ki=KI(0, ord(char) if char else scan, flags, 0, None)))
 # scan codes: where a key is, whatever the layout prints on it
-SC = {'ctrl': 0x1D, 'shift': 0x2A, 'alt': 0x38, 'enter': 0x1C, 'esc': 0x01, 'tab': 0x0F, 'b': 0x30, 'f': 0x21, 'k': 0x25, 't': 0x14, 'v': 0x2F, 'c': 0x2E, 'w': 0x11, 'n': 0x31, 'comma': 0x33, 'r': 0x13}
+SC = {'ctrl': 0x1D, 'shift': 0x2A, 'alt': 0x38, 'enter': 0x1C, 'esc': 0x01, 'tab': 0x0F, 'b': 0x30, 'f': 0x21, 'k': 0x25, 't': 0x14, 'v': 0x2F, 'c': 0x2E, 'w': 0x11, 'n': 0x31, 'comma': 0x33, 'r': 0x13, 'o': 0x18}
 def chord(*names):
     for n in names: send(key(SC[n]))
     for n in reversed(names): send(key(SC[n], up=True))
@@ -249,6 +249,27 @@ try:
     if g.is_hidden('#files'): front(h); chord('ctrl', 'shift', 'b')
     ok('and the file list follows its folder', until(lambda: 'Windows' in g.input_value('#pi'), 20), g.input_value('#pi')); shot('command-prompt')
     front(h); chord('ctrl', 'comma'); until(lambda: g.is_visible('#pn'), 10); real_click('#pn [data-g=data]'); g.select_option('#lsh', 'ps'); real_click('#pd')
+
+    # A terminal in a window of its own.
+    g.evaluate("()=>ui.connect('local')"); until(lambda: text().rstrip().endswith('>'), 60); real_click('.pane.on .tt')
+    pages = lambda: [x for c in b.contexts for x in c.pages if 'pop.html' in x.url]
+    front(h); chord('ctrl', 'shift', 'o')
+    ok('Ctrl+Shift+O opens the terminal in its own window', until(lambda: pages() and u.GetForegroundWindow() != h, 30)); time.sleep(3)
+    own = u.GetForegroundWindow(); type_text('echo popped-$((6*7))'); chord('enter')
+    ok('and what is typed there runs', until(lambda: 'popped-42' in text(), 20), text()[-200:]); shot('own-window')
+    u.PostMessageW(own, 0x0010, 0, 0)                                                      # its close button
+    ok('closing that window puts the terminal back', until(lambda: not pages() and g.locator('.pane .away').count() == 0, 20)); shot('own-window-closed')
+
+    # What Windows people do with a window: minimize and start it again, maximize, the close button.
+    before = len(windows('Hatch')); u.ShowWindow(h, 6); time.sleep(1); again = subprocess.Popen([exe])
+    ok('starting it again while it runs brings the one window back', until(lambda: again.poll() is not None and not u.IsIconic(h), 30) and len(windows('Hatch')) == before, (again.poll(), bool(u.IsIconic(h)), len(windows('Hatch')), before))
+    u.ShowWindow(h, 3); time.sleep(1); shot('maximized')
+    u.PostMessageW(h, 0x0010, 0, 0)
+    ok('the close button asks first while terminals are open', until(lambda: 'Quit Hatch?' in g.inner_text('#sheet'), 10)); shot('quit-question')
+    real_click('#sheet #ok')
+    ok('and Quit ends the program', until(lambda: app.poll() is not None, 30)); b.close(); app = None
+    app, b, g, h = launch(p); time.sleep(2)
+    ok('it comes back maximized, as it was left', bool(u.IsZoomed(h))); shot('reopened'); u.ShowWindow(h, 9); time.sleep(1)
 
     # Small and large windows.
     for w, hh in ((660, 440), (SW, SH - 40)):
