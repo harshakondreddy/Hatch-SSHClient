@@ -127,19 +127,14 @@ def as_downloaded(setup):
     """What someone sees who downloads the installer: Windows' warning for a program it does not know. Only looked at."""
     marked = T / 'Hatch-setup-from-the-web.exe'; shutil.copy(setup, marked)
     with open(str(marked) + ':Zone.Identifier', 'w') as f: f.write('[ZoneTransfer]\r\nZoneId=3\r\n')
-    subprocess.Popen(['explorer.exe', str(marked)]); time.sleep(10); shot('downloaded-installer-warning')
-    note('after opening a downloaded installer, the front window is', repr(title(u.GetForegroundWindow())))
-    # "Don't run", pressed: the warning stays on top of everything until someone answers it.
-    from pywinauto import Desktop
-    pressed = False
-    for w in Desktop(backend='uia').windows():
-        for button in (w.descendants(control_type='Button') if w.is_visible() else []):
-            if button.window_text() == "Don't run": button.click_input(); pressed = True; break
-        if pressed: break
-    if not pressed: click(SW // 2 + (660 - 550) * SW // 1100, int(404 * SW / 1100))   # where the button sits, in the middle of the screen
-    # On a slow machine the warning can still be on its way: give it time, then end the program that draws it.
-    time.sleep(20); subprocess.run(['taskkill', '/F', '/IM', 'smartscreen.exe'], capture_output=True)
-    time.sleep(3); shot('after-dont-run'); note('the warning was closed with', 'its button' if pressed else 'a click where the button is')
+    subprocess.Popen(['explorer.exe', str(marked)])
+    # The warning fills the middle of the screen with one blue. On a slow machine it takes a minute to arrive.
+    def there():
+        r, g_, b_ = ImageGrab.grab().getpixel((SW // 2, SH // 2))[:3]; return r < 40 and 80 < g_ < 140 and b_ > 160
+    came = until(there, 120); shot('downloaded-installer-warning')
+    if not came: note('no warning appeared for the downloaded installer'); return
+    click(SW // 2 + 190, SH // 2 + 165)          # "Don't run", which sits at the same place from the middle on every screen
+    ok('the downloaded installer is stopped by SmartScreen until the person decides', until(lambda: not there(), 20)); shot('after-dont-run')
 
 def title(hw):
     buf = ctypes.create_unicode_buffer(300); u.GetWindowTextW(hw, buf, 300); return buf.value
@@ -147,6 +142,7 @@ def title(hw):
 try:
   subprocess.run(['powershell.exe', '-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()']); time.sleep(2)
   if os.environ.get('SETUP'): as_downloaded(os.environ['SETUP'])
+  subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)   # the ARM image opens an update prompt for it
   with sync_playwright() as p:
     app, b, g, h = launch(p)
     W_, H_ = min(1400, SW - 20), min(860, SH - 60); place(h, 0, 0, W_, H_)
