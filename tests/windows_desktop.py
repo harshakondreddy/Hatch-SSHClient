@@ -252,13 +252,12 @@ try:
 
     # A terminal in a window of its own.
     g.evaluate("()=>ui.connect('local')"); until(lambda: text().rstrip().endswith('>'), 60); real_click('.pane.on .tt')
-    pages = lambda: [x for c in b.contexts for x in c.pages if 'pop.html' in x.url]
-    front(h); chord('ctrl', 'shift', 'o')
-    ok('Ctrl+Shift+O opens the terminal in its own window', until(lambda: pages() and u.GetForegroundWindow() != h, 30)); time.sleep(3)
+    front(h); chord('ctrl', 'shift', 'o')   # the new window is not listed over CDP, so Windows is asked about it
+    ok('Ctrl+Shift+O opens the terminal in its own window', until(lambda: u.GetForegroundWindow() != h and title(u.GetForegroundWindow()).startswith('This PC'), 30), title(u.GetForegroundWindow())); time.sleep(3)
     own = u.GetForegroundWindow(); type_text('echo popped-$((6*7))'); chord('enter')
     ok('and what is typed there runs', until(lambda: 'popped-42' in text(), 20), text()[-200:]); shot('own-window')
     u.PostMessageW(own, 0x0010, 0, 0)                                                      # its close button
-    ok('closing that window puts the terminal back', until(lambda: not pages() and g.locator('.pane .away').count() == 0, 20)); shot('own-window-closed')
+    ok('closing that window puts the terminal back', until(lambda: not u.IsWindowVisible(own) and g.locator('.pane .away').count() == 0, 20)); shot('own-window-closed')
 
     # What Windows people do with a window: minimize and start it again, maximize, the close button.
     before = len(windows('Hatch')); u.ShowWindow(h, 6); time.sleep(1); again = subprocess.Popen([exe])
