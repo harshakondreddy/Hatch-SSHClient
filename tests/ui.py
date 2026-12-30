@@ -94,7 +94,7 @@ try:
     ent('clear; touch made-by-shell'); ok('file list shows a file made in the terminal',until(lambda:'made-by-shell' in side(),4000)); ent('unlink made-by-shell'); ok('and when it is gone',until(lambda:'made-by-shell' not in side(),4000))
     # split on the same connection, saved sudo password
     g.click('[data-t=right]'); ok('split right opens a second terminal without a new login',until(lambda:g.evaluate('()=>[...ui.panes.values()].filter(p=>p.live).length==2')) and int(sh("pgrep -cf 'sshd.*scask@'").stdout or 0)>=1); see('scask@'); become(); ok('Become root uses the saved password without asking',see('root@') and not g.is_visible('#sheet'))
-    ent('clear; echo pod is STUCK, error on 10.42.3.8; whoami'); see('root'); time.sleep(.3); ok('own word and built-in colors',g.evaluate("()=>document.querySelectorAll('.pane.on .xterm-decoration').length")>=3)
+    ent('clear; echo pod is STUCK, error on 10.42.3.8; whoami'); see('root'); ok('own word and built-in colors',until(lambda:g.evaluate("()=>document.querySelectorAll('.pane.on .xterm-decoration').length")>=3))
     r=g.evaluate("()=>{const r=document.querySelector('.grip').getBoundingClientRect();return [r.x+3,r.y+200]}"); w0=g.evaluate('()=>ui.active.term.cols'); g.mouse.move(*r); g.mouse.down(); g.mouse.move(r[0]-150,r[1],steps=6); g.mouse.up(); time.sleep(.4); ok('dragging the bar resizes',g.evaluate('()=>ui.active.term.cols')>w0+10)
     g.screenshot(path=str(shots/'4-main.png'))
     # Vim
