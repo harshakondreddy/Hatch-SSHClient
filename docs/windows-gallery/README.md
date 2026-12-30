@@ -73,3 +73,15 @@ Taken by `tests/windows_desktop.py` on a GitHub Windows machine (1920x1080), dri
 ## 18. 150%: two terminals and files
 
 ![150%: two terminals and files](18-scale-150-split-files.jpg)
+
+## 19. WSL as the local terminal
+
+![WSL as the local terminal](19-wsl.jpg)
+
+## 20. A terminal in its own window
+
+![A terminal in its own window](20-own-window.jpg)
+
+## 21. The close button, with terminals open
+
+![The close button, with terminals open](21-quit-question.jpg)
