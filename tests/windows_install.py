@@ -99,6 +99,7 @@ def walk(title, name):
     return pages
 
 # ---- the machine before
+note('installers given', sys.argv[1:])
 app_dir = pathlib.Path(os.environ['LOCALAPPDATA']) / 'Hatch'
 data_dir = pathlib.Path(os.environ['APPDATA']) / 'SSHClient'
 ok('a clean machine: Hatch is not installed', not app_dir.exists() and uninstall_entry() is None, (app_dir.exists(), uninstall_entry()))
