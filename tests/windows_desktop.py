@@ -50,7 +50,7 @@ def key(scan=0, up=False, ext=False, char=None):
     flags = (2 if up else 0) | (4 if char else 8) | (1 if ext else 0)
     return INPUT(1, _U(ki=KI(0, ord(char) if char else scan, flags, 0, None)))
 # scan codes: where a key is, whatever the layout prints on it
-SC = {'ctrl': 0x1D, 'shift': 0x2A, 'alt': 0x38, 'enter': 0x1C, 'esc': 0x01, 'tab': 0x0F, 'b': 0x30, 'f': 0x21, 'k': 0x25, 't': 0x14, 'v': 0x2F, 'c': 0x2E, 'w': 0x11, 'n': 0x31, 'comma': 0x33}
+SC = {'ctrl': 0x1D, 'shift': 0x2A, 'alt': 0x38, 'enter': 0x1C, 'esc': 0x01, 'tab': 0x0F, 'b': 0x30, 'f': 0x21, 'k': 0x25, 't': 0x14, 'v': 0x2F, 'c': 0x2E, 'w': 0x11, 'n': 0x31, 'comma': 0x33, 'r': 0x13}
 def chord(*names):
     for n in names: send(key(SC[n]))
     for n in reversed(names): send(key(SC[n], up=True))
@@ -221,6 +221,13 @@ try:
 
     # Each screen, then settings, dark and light.
     front(h); chord('ctrl', 'shift', 't'); ok('Ctrl+Shift+T shows the servers', until(lambda: g.is_visible('#hq'), 10))
+    # The browser under the window has its own keys. Reloading would lose every tab.
+    for name, keys in (('Ctrl+R', ('ctrl', 'r')), ('Ctrl+Shift+R', ('ctrl', 'shift', 'r'))):
+        g.evaluate("()=>window.mark=1"); front(h); chord(*keys); time.sleep(3)
+        try: kept = g.evaluate("()=>window.mark===1")
+        except Exception: kept = False
+        ok(f'{name} on the server list does not reload the app', kept)
+        if not kept: g.wait_for_function('window.ui'); time.sleep(1)
     for k in ('servers', 'sftp', 'kube', 'logins', 'tunnel', 'snip'): lib(k); shot('screen-' + k)
     lib('tunnel'); real_click('#ta'); type_text('18099'); real_click('#tb2'); type_text(f'127.0.0.1:{PORT}'); real_click('#tadd')
     ok('a tunnel added by hand opens its port', until(lambda: socket.create_connection(('127.0.0.1', 18099), 2).recv(4) == b'SSH-', 30)); shot('tunnel-on')
