@@ -32,7 +32,7 @@ jobs:
           for i in $(seq 1 20); do
             sudo env DEVSERVER="$PWD/src-tauri/target/debug/devserver" /opt/t/bin/python tests/ui.py > ui.log 2>&1 || true
             tail -1 ui.log | grep -q ' 0 failed' && { echo "run $i ok"; continue; }
-            echo "run $i FAILED"; grep -E '^FAIL|^   |checks' ui.log | cut -c1-3000; hit=$((hit+1))
+            echo "run $i FAILED"; grep -E '^FAIL|checks' ui.log | cut -c1-3000; tail -30 ui.log | cut -c1-600; hit=$((hit+1))
           done
           echo "failures: $hit of 20"; [ $hit = 0 ]
 # second run: with the late-listing fix

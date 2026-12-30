@@ -118,13 +118,13 @@ try:
     back=http.server.ThreadingHTTPServer(('127.0.0.1',2395),functools.partial(Q,directory=str(T/'up'))); threading.Thread(target=back.serve_forever,daemon=True).start()
     srv('tunnel'); 
     def tun(kind,port,to=''): g.select_option('#tk',kind); g.select_option('#th',label='k8s-master-1'); g.fill('#ta',port); to and g.fill('#tb2',to); g.click('#tadd'); until(lambda:'up' in g.inner_text('#toast')); time.sleep(.3)
-    tun('Local','2394','127.0.0.1:2395'); ok('local tunnel','x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2394/a/').stdout); tun('SOCKS','2393'); ok('SOCKS tunnel','x.bin' in sh('curl -s --noproxy "" --socks5-hostname 127.0.0.1:2393 http://127.0.0.1:2395/a/').stdout); tun('Remote','2390','127.0.0.1:2395'); ok('remote tunnel','x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2390/a/').stdout); g.screenshot(path=str(shots/'5-tunnels.png'))
+    tun('Local','2394','127.0.0.1:2395'); ok('local tunnel',until(lambda:'x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2394/a/').stdout)); tun('SOCKS','2393'); ok('SOCKS tunnel',until(lambda:'x.bin' in sh('curl -s --noproxy "" --socks5-hostname 127.0.0.1:2393 http://127.0.0.1:2395/a/').stdout)); tun('Remote','2390','127.0.0.1:2395'); ok('remote tunnel',until(lambda:'x.bin' in sh('curl -s --noproxy "*" http://127.0.0.1:2390/a/').stdout)); g.screenshot(path=str(shots/'5-tunnels.png'))
     g.click('#lb input[data-i="0"]'); ok('tunnel off closes the port',until(lambda:sh('curl -s --noproxy "*" http://127.0.0.1:2394/').returncode==7)); g.keyboard.press('Escape')
     # many
     srv(); g.click('#rm0'); g.fill('#mc','id -un; hostname'); 
     while g.locator('.picks input:checked').count(): g.locator('.picks input:checked').first.click()
     for x in ('k8s-master-1','free'): g.check(f'.picks label:has-text("{x}") input')
-    g.check('#mr0'); g.click('#sheet #ok'); did=until(lambda:g.inner_text('#mr').count('root')==2,20000); ok('run on many servers as root',did,'' if did else g.inner_text('#mr')[:600]); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
+    g.check('#mr0'); g.click('#sheet #ok'); did=until(lambda:g.inner_text('#mr').count('root')==2,20000); ok('run on many servers as root',did,'' if did else repr(g.inner_text('#mr')[:900])); g.screenshot(path=str(shots/'6-many.png')); g.keyboard.press('Escape')
     # local terminal
     mac(); until(lambda:g.evaluate('()=>ui.active.live')); ent('cd /etc; echo local-$((1+1))'); ok('local terminal',see('local-2')); ok('local files follow',until(lambda:g.input_value('#pi').endswith('/etc')))
     # lost and changed
