@@ -53,6 +53,12 @@ def splits():
         ok(f'{n} panes, type in all off again: only one runs it', sum(f'one-{n + 100}' in text(i) for i in ids) == 1, [f'one-{n + 100}' in text(i) for i in ids])
     close_all()
 
+def paths():
+    """A long path in a narrow SFTP pane: the arrows keep their size and do not sit on the names."""
+    reset(); g.set_viewport_size({'width': 660, 'height': 440}); lib('sftp'); time.sleep(.6)
+    arrows = g.evaluate("()=>[...document.querySelectorAll('.cr i')].filter(i=>i.offsetParent).map(i=>i.getBoundingClientRect().width)")
+    ok('in a narrow window the arrows in a path keep their size', arrows and min(arrows) >= 8, arrows); g.screenshot(path=str(shots / 'combo-path.png'))
+
 def looks():
     """Theme x font x text size x window size, with two panes and the files open."""
     reset(); connect('box'); g.click('#tools [data-t=right]'); until(lambda: (answer(), g.evaluate('()=>ui.panes.size===2 && [...ui.panes.values()].every(p=>p.ready)'))[1], 40)
@@ -75,5 +81,5 @@ def looks():
         g.set_viewport_size({'width': 1180, 'height': 740}); time.sleep(.2)
     close_all()
 
-for name, f in (('logins', logins), ('splits', splits), ('looks', looks)): part(name, f)
+for name, f in (('logins', logins), ('splits', splits), ('looks', looks), ('paths', paths)): part(name, f)
 finish('combos-end.png')

@@ -5,7 +5,7 @@
 - Fixed, on the Mac too: in a narrow window the user and root switch above the file list was cut to "r...".
 - Windows: the two color schemes named after the Mac are shown as Soft Dark and Soft Light.
 - Windows: the log of a running session no longer shows as 0 B, and counts toward the space limit.
-- In a narrow window the drive letter in the SFTP path is no longer cut off.
+- In a narrow window the drive letter in the SFTP path is no longer cut off, and the path arrows no longer draw over the names.
 - The empty pill next to the close button of This PC's file panel is gone.
 - Windows: the Settings panel has Windows' own minimize, maximize and close buttons at the top right, and Settings > Files and data can make This PC open Command Prompt or WSL in place of PowerShell.
 - The bottom bar no longer shows `NaN%` memory or `NaN B/s` for a server that does not report them the Linux way. On Windows the default terminal font is named for what it is, Cascadia Mono.
