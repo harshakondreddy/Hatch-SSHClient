@@ -100,6 +100,7 @@ def walk(title, name):
 
 # ---- the machine before
 note('installers given', sys.argv[1:])
+if os.environ.get('GITHUB_ACTIONS'): ok('two different installers were given, a new one and an older one', len(sys.argv) == 3 and sys.argv[1] != sys.argv[2], sys.argv[1:])
 app_dir = pathlib.Path(os.environ['LOCALAPPDATA']) / 'Hatch'
 data_dir = pathlib.Path(os.environ['APPDATA']) / 'SSHClient'
 ok('a clean machine: Hatch is not installed', not app_dir.exists() and uninstall_entry() is None, (app_dir.exists(), uninstall_entry()))
