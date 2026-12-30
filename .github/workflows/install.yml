@@ -1,0 +1,68 @@
+# A first install of the last built installer on a clean machine: every warning, installer page and question a new
+# user meets, the first start, removing it, and the same for a user who is not an administrator.
+name: Windows fresh install
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [tests/windows_install.py, .github/workflows/install.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same x64 installer on an ARM machine runs under Windows' emulation, as it would on an ARM laptop.
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tools
+        run: pip install pillow pywinauto
+      - name: The latest installer of this branch
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ids = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --branch $env:GITHUB_REF_NAME --event push --limit 15 --json databaseId --jq '.[].databaseId'
+          foreach ($id in $ids) {
+            gh run download $id --repo $env:GITHUB_REPOSITORY --name hatch-windows-x64 --dir installer 2>$null
+            if ($LASTEXITCODE -eq 0) { Write-Host "installer from run $id"; break }
+          }
+          $setup = Get-ChildItem installer -Recurse -Filter *-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'no installer found' }
+          "SETUP=$($setup.FullName)" >> $env:GITHUB_ENV
+      # The ARM machines sit on the first-sign-in privacy screen, which covers the whole desktop.
+      - name: An empty desktop
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name DisablePrivacyExperience -Value 1 -Type DWord
+          Get-Process WWAHost, UserOOBEBroker, FirstLogonAnim -ErrorAction SilentlyContinue | Stop-Process -Force
+      - name: Install it like a new user
+        shell: pwsh
+        timeout-minutes: 12
+        run: python tests/windows_install.py $env:SETUP
+      # Small copies in the log, for whoever cannot download the artifact.
+      - name: Small copies of the screenshots
+        if: always()
+        shell: pwsh
+        run: |
+          python -c "import base64,io,pathlib; from PIL import Image
+          for f in sorted(pathlib.Path('shots').glob('*.png')):
+              im = Image.open(f).convert('RGB'); im.thumbnail((1100, 1100)); b = io.BytesIO(); im.save(b, 'JPEG', quality=55); print('IMG', f.stem, base64.b64encode(b.getvalue()).decode())"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-screens-${{ matrix.os }}
+          path: shots/
+          if-no-files-found: ignore
