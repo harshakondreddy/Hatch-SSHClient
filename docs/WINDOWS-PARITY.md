@@ -57,6 +57,15 @@ These were on the request list but neither build has them: a compose bar, macros
 - No glass or see-through window.
 - Updates: no Updates page, install a newer build.
 
+## Installing
+
+| Step | Seen on the runners (x64 and ARM) |
+| --- | --- |
+| Downloaded installer | SmartScreen warns, publisher unknown: More info > Run anyway |
+| Administrator (UAC) prompt | None. A non-administrator user installs and removes it |
+| Firewall prompt, Credential Manager | None |
+| Uninstall | Removes program, entry and shortcuts; saved servers stay unless asked |
+
 ## Needs a real PC
 
 Sleep and wake, a second monitor, trackpad and touch, Pageant and hardware keys, a corporate proxy, a real Kubernetes cluster, WSL 2.

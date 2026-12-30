@@ -6,6 +6,20 @@ New and not yet used by hand on a real Windows PC. Windows 10 (1809) or later, x
 
 GitHub > Actions > **Windows** > the latest green run > artifact `hatch-windows-x64`. It holds `Hatch_<version>_x64-setup.exe` (installs for your user, no administrator) and `Hatch-portable/`. Neither is signed, so SmartScreen warns: **More info > Run anyway**.
 
+## What a first install looks like
+
+Seen on clean GitHub runners, Windows Server 2025 (x64) and Windows 11 on ARM (`tests/windows_install.py`):
+
+1. **SmartScreen**, "Windows protected your PC", publisher unknown: **More info**, then **Run anyway**. This stays until the installer is signed, which costs money.
+2. The installer: Welcome > folder (`%LOCALAPPDATA%\Hatch`) > Installing > Next > Finish, with "Run Hatch" and "Create desktop shortcut" ticked.
+3. Hatch opens with an empty server list.
+
+`Hatch-portable\Hatch.exe` starts without installing anything; keep `kubectl.exe` in the same folder.
+
+No administrator (UAC) prompt, no firewall prompt (Hatch and its tunnels listen on 127.0.0.1 only), no Credential Manager entry, and a user who is not an administrator can install and remove it. Uninstalling keeps the saved servers unless "Delete the application data" is ticked.
+
+Both runners already had WebView2. On a PC without it the installer downloads it, so that PC needs internet access during setup. A company PC can block unsigned programs altogether (AppLocker, WDAC, Smart App Control); "Run anyway" does not help there.
+
 ## What differs from the Mac
 
 | | On Windows |
@@ -44,20 +58,23 @@ With Rust (MSVC) and Node installed, in the repository:
 | `python tests/functional.py`, `e2e.py`, `ux.py`, `combos.py`, `stress.py` | Features at their edges, whole tasks, and load. See tests/README.md. Need MSYS2 with `openssh`; also run on Linux |
 | `node --test tests/unit.test.mjs` | Unit tests of the window's pure parts |
 | `python tests/windows_app.py <Hatch.exe>` | The installed app |
+| `python tests/windows_desktop.py <Hatch.exe>` (`desktop.yml`) | The installed app on a real desktop: real keys and mouse, German and French layouts, a file dragged from Explorer, 125% and 150% text, with screenshots and a video |
+| `python tests/windows_install.py <setup.exe>` (`install.yml`) | A first install from a downloaded file: every warning and installer page, the first start, uninstall, and a non-administrator user |
 
 The Python tests need the test build (`cargo build --no-default-features --features dev`). `windows.py` and `windows_sshd.py` set the `ssh-agent` service to manual, start it and empty it, so run them on a throwaway machine.
 
 ## Still to check on a real PC
 
-- Installing and SmartScreen; how it looks at 125% and 150% scaling
-- Dropping files from Explorer onto the Files panel and onto a terminal
-- Real keyboard use: non-US layouts, AltGr, Ctrl+C / Ctrl+V habits, Vim
-- Vim, less and tmux in PowerShell and on servers, and resizing the window
-- WSL, Pageant, hardware keys, a corporate proxy
+The runners have no physical keyboard, screen, sleep or company network. Not checked there:
+
+- Your own keyboard layout and input method, trackpad and touch, a second monitor with a different scale
+- Vim, less and tmux in PowerShell and on servers
+- WSL 2 (WSL 1 is checked), Pageant, hardware keys, a corporate proxy
 - Sleep and wake, "keep awake", VPN changes
 - A real cluster with its login plugin (`kubelogin`, `aws`), a pod shell and followed logs
 - A PowerShell profile with a custom prompt (Oh My Posh, Starship): following the folder and startup commands rely on the prompt
 - Long lines and scrollback after making the window narrower and wider
+- A PC without WebView2, and one with company application control
 
 ## Trying it by hand on a cloud Windows desktop
 

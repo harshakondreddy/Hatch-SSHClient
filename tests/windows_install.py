@@ -166,6 +166,17 @@ ok('the uninstaller finishes with its own buttons', upages and until(lambda: not
 ok('removing it takes the program, the entry and the shortcuts away', uninstall_entry() is None and not any(p.exists() for p in links), (uninstall_entry(), [str(p) for p in links if p.exists()], list(app_dir.glob('*'))))
 ok('the saved servers stay unless asked otherwise', data_dir.exists() == had, (had, data_dir.exists()))
 
+# ---- the portable copy: no installer, run from the folder it was unpacked into
+src = next(setup.parent.rglob('Hatch-portable'), None)
+ok('the download has a portable copy with kubectl beside it', src and (src / 'Hatch.exe').exists() and (src / 'kubectl.exe').exists(), list(setup.parent.rglob('*')))
+if src:
+    loose = pathlib.Path(tempfile.mkdtemp()) / 'My tools' / 'Hatch-portable'; shutil.copytree(src, loose)
+    subprocess.Popen([str(loose / 'Hatch.exe')], cwd=loose)
+    ok('the portable copy opens from a folder with a space in its name', until(lambda: titled('Hatch'), 90), windows())
+    time.sleep(6); shot('portable-first-start')
+    ok('the portable copy asks for nothing and installs nothing', not asked() and uninstall_entry() is None and not app_dir.joinpath('Hatch.exe').exists(), (asked(), uninstall_entry()))
+    subprocess.run(['taskkill', '/F', '/T', '/IM', 'Hatch.exe'], capture_output=True); time.sleep(2)
+
 # ---- a user who is not an administrator
 public = pathlib.Path(os.environ['PUBLIC']) / setup.name; shutil.copy(setup, public)
 pw = 'Aa1!' + secrets.token_urlsafe(18); print(f'::add-mask::{pw}', flush=True)
