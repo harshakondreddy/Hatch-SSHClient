@@ -35,9 +35,15 @@ def shot(name):
     ImageGrab.grab().save(out / f'{shot_n[0]:02d}-{name}.png', optimize=True)
 
 def ps(script, **env):
-    return subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], capture_output=True, text=True, env=dict(os.environ, **env))
+    return subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], capture_output=True, text=True,
+                          env={k: v for k, v in dict(os.environ, **env).items() if k.upper() != 'PSMODULEPATH'})   # Windows PowerShell finds its own modules
 
 u = ctypes.windll.user32; u.SetProcessDPIAware()
+class MI(ctypes.Structure): _fields_ = [('dx', W.LONG), ('dy', W.LONG), ('mouseData', W.DWORD), ('dwFlags', W.DWORD), ('time', W.DWORD), ('extra', ctypes.c_void_p)]
+class INPUT(ctypes.Structure): _fields_ = [('type', W.DWORD), ('mi', MI)]
+def front(h):
+    # The runner's own console sits on the desktop. A mouse "move" of nothing lets this process bring a window forward.
+    move = INPUT(0, MI(0, 0, 0, 0x0001, 0, None)); u.SendInput(1, ctypes.byref(move), ctypes.sizeof(INPUT)); u.SetForegroundWindow(h); time.sleep(.5)
 SW, SH = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
 
 def windows():
@@ -79,13 +85,14 @@ def walk(title, name):
             if pages: return pages
             time.sleep(.5); continue
         try:
+            front(hs[0])
             dlg = Application(backend='win32').connect(handle=hs[0]).window(handle=hs[0])
             kids = [c for c in dlg.descendants() if c.is_visible()]
             text = [c.window_text().strip() for c in kids if c.window_text().strip()]
             go = [c for c in kids if c.class_name() == 'Button' and c.is_enabled() and c.window_text().replace('&', '').strip() in ('Next >', 'Install', 'Finish', 'Uninstall', 'Close', 'OK', 'Yes')]
             if text != last:
                 last = text; pages.append(text); shot(f'{name}-page-{len(pages)}'); note(f'{name} page {len(pages)} says', ' | '.join(text)[:700])
-            if go: go[0].click_input() if go[0].is_visible() else go[0].click()
+            if go: go[0].click_input()
         except Exception as e: note(f'{name}: a page changed while it was read', repr(e)[:200])
         time.sleep(1.5)
     return pages
@@ -137,7 +144,10 @@ if not running('Hatch.exe'):
     note('the installer did not start the app; starting it')
     subprocess.Popen([str(app_dir / 'Hatch.exe')])
 ok('the app window opens at the first start', until(lambda: titled('Hatch'), 90), windows())
-time.sleep(8); shot('first-start')
+time.sleep(8)
+subprocess.run(['taskkill', '/F', '/IM', 'wsl.exe'], capture_output=True)   # the ARM image's own WSL update window
+for h in titled('Hatch'): front(h)
+shot('first-start')
 ok('the first start asks for nothing from Windows', not asked(), asked())
 extra = [t for t in set(windows().values()) - before if t != 'Hatch']
 note('other windows that appeared since the start', extra or 'none')
