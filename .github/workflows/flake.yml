@@ -1,0 +1,39 @@
+# Temporary: repeats "run on many servers as root" to show the lost output. Removed afterwards.
+name: Flake hunt
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/flake.yml"]
+permissions:
+  contents: read
+jobs:
+  many:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Test build
+        run: cargo build --locked --no-default-features --features dev
+        working-directory: src-tauri
+      - name: Run on many, 60 times
+        timeout-minutes: 30
+        run: |
+          sudo rm -f /etc/skel/.bash_profile
+          sudo apt-get update -qq && sudo apt-get install -y -qq openssh-server tmux vim >/dev/null
+          sudo python3 -m venv /opt/t && sudo /opt/t/bin/pip install -q playwright==1.63.0 openpyxl pillow
+          sudo /opt/t/bin/playwright install --with-deps chromium >/dev/null
+          python3 - <<'PY'
+          s = open('tests/ui.py').read()
+          i = s.index("    srv(); g.click('#rm0'); g.fill('#mc'"); j = s.index("\n", s.index("ok('run on many servers as root'"))
+          loop = "    for it in range(60):\n" + "\n".join('    ' + l for l in s[i:j].split('\n')) + "\n        time.sleep(.2)"
+          open('tests/_many.py', 'w').write(s[:i] + loop + s[j:])
+          PY
+          sudo env DEVSERVER="$PWD/src-tauri/target/debug/devserver" /opt/t/bin/python tests/_many.py > m.log 2>&1 || true
+          echo "lost: $(grep -c '^FAIL run on many' m.log) of $(grep -c 'run on many servers as root' m.log)"; grep -m3 '^FAIL run on many' m.log || true; tail -3 m.log
+          ! grep -q '^FAIL run on many' m.log
